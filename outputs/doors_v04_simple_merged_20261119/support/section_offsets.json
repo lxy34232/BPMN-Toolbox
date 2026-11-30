@@ -1,0 +1,62 @@
+[
+  {
+    "sheet": "使用说明",
+    "offset": 0,
+    "lastRow": 24,
+    "table": "ModuleIndex"
+  },
+  {
+    "sheet": "M01_需求",
+    "offset": 24,
+    "lastRow": 39,
+    "table": "Fields01"
+  },
+  {
+    "sheet": "M02_大纲",
+    "offset": 39,
+    "lastRow": 51,
+    "table": "Fields02"
+  },
+  {
+    "sheet": "M03_规划",
+    "offset": 51,
+    "lastRow": 63,
+    "table": "Fields03"
+  },
+  {
+    "sheet": "M04_修订意见",
+    "offset": 63,
+    "lastRow": 75,
+    "table": "Fields04"
+  },
+  {
+    "sheet": "M05_指南",
+    "offset": 75,
+    "lastRow": 88,
+    "table": "Fields05"
+  },
+  {
+    "sheet": "M06_项目台账",
+    "offset": 88,
+    "lastRow": 101,
+    "table": "Fields06"
+  },
+  {
+    "sheet": "M07_实施评估",
+    "offset": 101,
+    "lastRow": 115,
+    "table": "Fields07"
+  },
+  {
+    "sheet": "M08_资料索引",
+    "offset": 115,
+    "lastRow": 128,
+    "table": "Fields08"
+  },
+  {
+    "sheet": "M09_业务控制记录",
+    "offset": 128,
+    "lastRow": 140,
+    "table": "Fields09"
+  }
+]

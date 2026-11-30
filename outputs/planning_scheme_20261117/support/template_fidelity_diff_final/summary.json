@@ -1,0 +1,15 @@
+{
+  "a_docx": "C:\\Users\\lxy34\\Documents\\GitHub\\BPMN2GraphML\\CRRC\u6280\u672f\u6587\u4ef6\u6a21\u677f.docx",
+  "b_docx": "C:\\Users\\lxy34\\Documents\\GitHub\\BPMN2GraphML\\outputs\\planning_scheme_20261117\\\u79d1\u6280\u53d1\u5c55\u89c4\u5212\u7f16\u5236\u7b56\u5212\u65b9\u6848_\u6a21\u677f.docx",
+  "pages_a": 2,
+  "pages_b": 6,
+  "changed_pages": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "num_changed_pages": 6
+}
