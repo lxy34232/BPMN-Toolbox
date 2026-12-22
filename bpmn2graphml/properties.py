@@ -1,4 +1,4 @@
-"""节点属性的存放格式（查看器与以后的配置表工具共用）：
+"""查看器、转换器和属性表共用的节点属性格式。
 
     <bpmn2:extensionElements>
       <b2g:properties>

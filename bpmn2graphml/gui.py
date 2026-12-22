@@ -272,7 +272,7 @@ class App(ttk.Frame):
 
 def run() -> None:
     root = tk.Tk()
-    root.title("BPMN ⇄ yEd GraphML 转换器")
+    root.title("BPMN 工具箱 · 查看、转换与属性表")
     root.geometry("760x560")
     App(root)
     root.mainloop()

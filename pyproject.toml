@@ -1,13 +1,20 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bpmn2graphml"
 version = "0.1.0"
-description = "合并多个 BPMN 2.0 文件为 yEd GraphML，并转换回 BPMN"
+description = "BPMN 离线查看器、yEd GraphML 双向转换与节点属性批量编辑"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "bpmn2graphml/viewer/vendor/bpmn-js/LICENSE"]
 requires-python = ">=3.10"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/lxy34232/BPMN2GraphML"
+Issues = "https://github.com/lxy34232/BPMN2GraphML/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

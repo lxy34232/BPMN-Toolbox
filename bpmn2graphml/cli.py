@@ -16,7 +16,7 @@ from .viewer_launch import open_viewer
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="bpmn2graphml", description="BPMN 与 yEd GraphML 互转")
+    p = argparse.ArgumentParser(prog="bpmn2graphml", description="BPMN 工具箱 · 查看、转换与属性表")
     sub = p.add_subparsers(dest="command", required=True)
     m = sub.add_parser("merge", help="合并多个 BPMN 文件为一个 yEd graphml")
     m.add_argument("inputs", nargs="+", type=Path, help="BPMN 文件（顺序决定合并时谁是“首个”）")

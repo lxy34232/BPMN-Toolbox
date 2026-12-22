@@ -1,6 +1,6 @@
 """BPMN 元素类型 ⇄ yEd 自带 BPMN 图形样式（yEd 3.25 经典 graphml 格式）。
 
-取值已用 yEd 3.25.1 真实保存的文件核实（tests/fixtures/yed_saved.graphml）：
+取值已用 yEd 3.25.1 保存的文件核实。
 任务写成 type=ACTIVITY_TYPE + activityType + taskType；若写旧值
 ACTIVITY_TYPE_STATELESS_TASK_PLAIN，yEd 会转换并把 taskType 重置为 ABSTRACT。
 子流程的 marker 属性类名无法确认，仍写旧值 ACTIVITY_TYPE_SUBPROCESS_PLAIN，由 yEd 转换。

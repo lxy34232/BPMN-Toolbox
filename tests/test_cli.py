@@ -1,23 +1,20 @@
-import shutil
-
 import pytest
 
 from bpmn2graphml.cli import main
 from bpmn2graphml.table_io import read_table, write_table
-from conftest import fixture_paths
 
 
 @pytest.fixture
-def graphml(tmp_path):
+def graphml(tmp_path, samples):
     out = tmp_path / "m.graphml"
-    assert main(["merge", *map(str, fixture_paths()), "-o", str(out)]) == 0
+    assert main(["merge", *map(str, samples), "-o", str(out)]) == 0
     return out
 
 
 def test_cli_merge(graphml):
     assert graphml.exists()
     report = graphml.with_name("m.merge-report.txt")
-    assert "部门领导审核" in report.read_text(encoding="utf-8")
+    assert "共同检查" in report.read_text(encoding="utf-8")
 
 
 def test_cli_tobpmn_both(graphml, tmp_path):
@@ -62,14 +59,14 @@ def test_gui_builds():
         root.destroy()
 
 
-def test_cli_view_file(monkeypatch, tmp_path):
+def test_cli_view_file(monkeypatch, tmp_path, samples):
     import tempfile
 
     import bpmn2graphml.viewer_launch as vl
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     opened = []
     monkeypatch.setattr(vl, "_default_opener", opened.append)
-    assert main(["view", str(fixture_paths()[0])]) == 0
+    assert main(["view", str(samples[0])]) == 0
     assert len(opened) == 1 and opened[0].endswith("view.html")
 
 
@@ -78,25 +75,19 @@ def test_cli_view_missing(tmp_path, capsys):
     assert "nope.bpmn" in capsys.readouterr().err
 
 
-def _copies(tmp_path):
-    return [shutil.copy(p, tmp_path / p.name) for p in fixture_paths()]
-
-
-def test_cli_props_roundtrip(tmp_path, capsys):
-    paths = _copies(tmp_path)
+def test_cli_props_roundtrip(tmp_path, capsys, samples):
     table = tmp_path / "t.xlsx"
-    assert main(["props-export", *map(str, paths), "-o", str(table)]) == 0
+    assert main(["props-export", *map(str, samples), "-o", str(table)]) == 0
     assert "已导出" in capsys.readouterr().out
     rows = read_table(table)  # 新导出的表还没有属性列，先加一列
     write_table(table, [r + (["负责人"] if i == 0 else ["张三"]) for i, r in enumerate(rows)])
-    assert main(["props-import", str(table), *map(str, paths)]) == 0
+    assert main(["props-import", str(table), *map(str, samples)]) == 0
     assert "t.import-report.txt" in capsys.readouterr().out
 
 
-def test_cli_props_import_abort(tmp_path, capsys):
+def test_cli_props_import_abort(tmp_path, capsys, samples):
     (tmp_path / "t.csv").write_text("节点名称\n审核\n", encoding="utf-8")
-    paths = _copies(tmp_path)
-    assert main(["props-import", str(tmp_path / "t.csv"), *map(str, paths)]) == 1
+    assert main(["props-import", str(tmp_path / "t.csv"), *map(str, samples)]) == 1
     assert "导入已中止" in capsys.readouterr().out
 
 

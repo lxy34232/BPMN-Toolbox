@@ -1,10 +1,36 @@
+# Python 环境、构建与测试缓存
 __pycache__/
+*.py[cod]
 *.egg-info/
+.venv/
 .pytest_cache/
-.superpowers/
-.playwright-mcp/
-node_modules/
+.coverage
+build/
+dist/
 
-# 端到端流程的源资料（内部文本，不纳入版本库）
-端到端流程/DOORS/
-端到端流程/*.md
+# 查看器测试依赖与工具缓存
+node_modules/
+.playwright-mcp/
+.superpowers/
+/.github/modernize/.runtime/
+
+# 本地顾问配置来自私有角色库，不随开源代码分发
+/AGENTS.md
+/agent-roles/
+
+# 本地工作区与历史输出目录
+/work/
+/out/
+/outputs/
+/端到端流程/
+
+# 放在任意目录的流程、属性表、备份与报告
+*.bpmn
+*.bpmn.bak
+*.bpmn.tmp
+*.graphml
+*.graphmlz
+*.xlsx
+*.csv
+*.merge-report.txt
+*.import-report.txt
