@@ -29,7 +29,11 @@ Under **筛选类别** (Filter by), select **负责人** (Owner) and click **校
 
 **Viewer only** — Keep the entire [viewer directory](bpmn2graphml/viewer/) together and open `index.html` in a browser. No server, Python, or Node.js is required.
 
-**Desktop app and CLI** — Both use the Python 3.10+ standard library. The desktop app also requires Tkinter. To launch it, run the following command from the project root.
+**Desktop app and CLI** — Both use the Python 3.10+ standard library. The desktop app also requires Tkinter.
+
+**On Windows**, extract the entire project and double-click `启动工具箱.bat` in the project root. The app opens on the **BPMN → GraphML** tab, where you can add files and export a merged diagram. Leave the console window open while using the app. It closes automatically when you exit the app.
+
+You can also launch the desktop app from the project root with this command.
 
 ```powershell
 python -m bpmn2graphml

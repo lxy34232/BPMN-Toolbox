@@ -29,7 +29,11 @@ python -m bpmn2graphml view work/demo.bpmn
 
 **只用查看器**时，保留整个 [viewer 目录](bpmn2graphml/viewer/) 即可。用本地浏览器打开其中的 `index.html`，无需启动服务器、安装 Python 或 Node.js。
 
-**桌面工具和命令行**需要 Python 3.10 或更高版本，运行时只用标准库。桌面工具还需要 Tkinter。在项目根目录执行以下命令即可打开桌面工具。
+**桌面工具和命令行**需要 Python 3.10 或更高版本，运行时只用标准库。桌面工具还需要 Tkinter。
+
+**在 Windows 上**，完整解压项目后，双击根目录中的 `启动工具箱.bat`。窗口默认打开「BPMN → GraphML」页签，可直接添加文件并合并导出。使用期间请保持命令行窗口打开，关闭工具箱后它会自动退出。
+
+也可在项目根目录执行以下命令打开桌面工具。
 
 ```powershell
 python -m bpmn2graphml
