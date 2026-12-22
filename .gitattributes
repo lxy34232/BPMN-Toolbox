@@ -1,0 +1,2 @@
+# Keep CRLF in the repository so Windows batch files also work in source ZIPs.
+*.bat -text whitespace=cr-at-eol
