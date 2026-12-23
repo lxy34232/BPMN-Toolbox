@@ -10,7 +10,7 @@
 
 | 功能 | 说明 | 使用入口 |
 | --- | --- | --- |
-| 流程查看与分析 | 按元素类型、来源流程或自定义属性筛选节点，按属性重排泳道，导出带高亮的 SVG、PNG 或 PDF。 | 在本地打开[查看器](bpmn2graphml/viewer/index.html)，拖入 BPMN 文件。 |
+| 流程查看与分层透视 | 支持多层嵌套子流程与调用活动原位展开、聚焦钻取与层级目录，按属性筛选（含折叠子层命中透视）、重排泳道、移动端触摸浏览及导出 SVG、PNG、PDF。 | 直接访问 [GitHub Pages 在线查看器](https://lxy34232.github.io/BPMN-Toolbox/)，或在本地打开[查看器](bpmn2graphml/viewer/index.html)。 |
 | 流程合并与格式转换 | 将多个 BPMN 文件合并为 GraphML，在 yEd 中调整布局后，输出合并的 BPMN 或按来源文件拆分。 | 桌面工具的「BPMN → GraphML」和「GraphML → BPMN」页签。 |
 | 节点属性批量维护 | 按节点名称汇总多个流程的属性，通过 XLSX 或 CSV 批量增删、修改属性，并生成变更报告。 | 桌面工具的「属性表」页签。 |
 

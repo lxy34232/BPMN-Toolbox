@@ -2,47 +2,81 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BPMN 属性查看器</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="BPMN 2.0 流程分层透视与属性查看器：支持多层嵌套子流程原位展开、聚焦钻取、属性筛选、泳道重排与高清导出。">
+  <title>BPMN 分层透视查看器</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="vendor/bpmn-js/assets/diagram-js.css">
   <link rel="stylesheet" href="vendor/bpmn-js/assets/bpmn-js.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="toolbar">
+  <header id="toolbar" class="toolbar">
     <div class="toolbar-main">
       <div class="toolbar-file">
-        <label class="btn primary" title="打开一个 BPMN 文件（也可以直接拖进页面）">
-          打开 BPMN<input id="file-input" type="file" accept=".bpmn,.xml" hidden>
+        <label class="btn primary file-open-btn" title="打开本地 BPMN 文件（也可以直接拖进页面）">
+          <span class="btn-icon" aria-hidden="true">↗</span>打开 BPMN<input id="file-input" type="file" accept=".bpmn,.xml" hidden>
         </label>
+        <select id="example-select" class="example-select" aria-label="选择内置示例流程" title="切换内置分层示例流程">
+          <option value="">示例流程…</option>
+        </select>
         <span id="file-name" class="file-name">未打开文件</span>
+        <button id="mobile-tools-btn" class="btn mobile-only" type="button" aria-expanded="false" aria-controls="toolbar-controls">筛选与工具</button>
       </div>
-      <div class="toolbar-filter" role="group" aria-label="筛选条件">
-        <label class="field">筛选类别
-          <select id="attr-select" disabled></select>
-        </label>
-        <button id="clear-btn" class="btn" type="button" disabled>清除筛选</button>
-      </div>
-      <div class="toolbar-lanes" role="group" aria-label="泳道视图设置">
-        <label class="field">泳道分类
-          <select id="lane-attr" disabled><option value="">原始布局</option></select>
-        </label>
-        <button id="lane-reset" class="btn" type="button" disabled>恢复原布局</button>
-      </div>
-      <div class="toolbar-actions" role="group" aria-label="视图和导出">
-        <button id="theme-btn" class="btn" type="button" aria-pressed="false" title="切换到深色模式">深色模式</button>
-        <button id="fit-btn" class="btn" type="button" disabled>适应窗口</button>
-        <button id="export-svg-btn" class="btn" type="button" disabled title="下载完整矢量流程图，适合长流程图和放大查看">导出 SVG</button>
-        <button id="export-png-btn" class="btn" type="button" disabled title="下载完整流程图的高清 PNG 图片">导出 PNG</button>
-        <button id="print-btn" class="btn" type="button" disabled title="打印完整流程图，或另存为 PDF">打印 / PDF</button>
+      <div id="toolbar-controls" class="toolbar-controls">
+        <div class="toolbar-filter" role="group" aria-label="筛选条件">
+          <label class="field">筛选类别
+            <select id="attr-select" disabled></select>
+          </label>
+          <button id="clear-btn" class="btn" type="button" disabled>清除筛选</button>
+        </div>
+        <div class="toolbar-lanes" role="group" aria-label="泳道视图设置">
+          <label class="field">泳道分类
+            <select id="lane-attr" disabled><option value="">原始布局</option></select>
+          </label>
+          <button id="lane-reset" class="btn" type="button" disabled>恢复原布局</button>
+        </div>
+        <div class="toolbar-actions" role="group" aria-label="视图和导出">
+          <button id="theme-btn" class="btn" type="button" aria-pressed="false" title="切换到深色模式">深色模式</button>
+          <button id="fit-btn" class="btn" type="button" disabled>适应窗口</button>
+          <button id="export-svg-btn" class="btn" type="button" disabled title="下载完整矢量流程图，适合长流程图和放大查看">导出 SVG</button>
+          <button id="export-png-btn" class="btn" type="button" disabled title="下载完整流程图的高清 PNG 图片">导出 PNG</button>
+          <button id="print-btn" class="btn" type="button" disabled title="打印完整流程图，或另存为 PDF">打印 / PDF</button>
+        </div>
       </div>
     </div>
     <div id="chips" class="chips" aria-label="属性取值"></div>
+    <div id="hierarchy-bar" class="hierarchy-bar" role="region" aria-label="分层透视导航" hidden>
+      <div class="hierarchy-nav">
+        <button id="hierarchy-back-btn" class="btn btn-sm" type="button" hidden title="返回上一层级">← 上一层</button>
+        <nav id="hierarchy-breadcrumbs" class="hierarchy-breadcrumbs" aria-label="流程层级路径"></nav>
+      </div>
+      <div class="hierarchy-tools">
+        <span id="hierarchy-summary" class="hierarchy-summary"></span>
+        <button id="hierarchy-tree-btn" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="hierarchy-drawer">层级目录</button>
+        <button id="hierarchy-expand-all-btn" class="btn btn-sm accent" type="button" title="在当前画布原位展开所有嵌套子流程">全部展开</button>
+        <button id="hierarchy-collapse-all-btn" class="btn btn-sm" type="button" disabled title="收起所有已展开的子流程">全部收起</button>
+      </div>
+    </div>
   </header>
   <main id="stage" class="stage">
     <div id="canvas" class="canvas"></div>
     <svg id="lane-header" class="lane-frozen-header" role="group" aria-label="泳道标题与顺序调整" hidden></svg>
+    <aside id="hierarchy-drawer" class="hierarchy-drawer" aria-label="流程层级目录" hidden>
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2>流程层级目录</h2>
+          <p class="drawer-subtitle">点击「展开」原位透视，点击「聚焦」单独浏览该层</p>
+        </div>
+        <button id="hierarchy-drawer-close" class="icon-close-btn" type="button" aria-label="关闭层级目录">✕</button>
+      </div>
+      <div id="hierarchy-tree" class="hierarchy-tree"></div>
+    </aside>
+    <div id="zoom-dock" class="zoom-dock" role="group" aria-label="画布缩放控制" hidden>
+      <button id="zoom-in-btn" class="zoom-btn" type="button" aria-label="放大" title="放大">+</button>
+      <button id="zoom-out-btn" class="zoom-btn" type="button" aria-label="缩小" title="缩小">−</button>
+      <button id="zoom-fit-btn" class="zoom-btn" type="button" aria-label="适应窗口" title="适应窗口">⌖</button>
+    </div>
     <div id="scroll-x" class="diagram-scrollbar scroll-x" tabindex="0" role="region" aria-label="流程图横向滚动条">
       <div id="scroll-x-size" class="scroll-x-size"></div>
     </div>
@@ -50,7 +84,10 @@
       <div id="scroll-y-size" class="scroll-y-size"></div>
     </div>
     <div class="scroll-corner" aria-hidden="true"></div>
-    <div id="message" class="message">打开或拖入一个 BPMN 文件</div>
+    <div id="message" class="message">
+      <p id="message-text" class="message-text">打开或拖入一个 BPMN 文件，或体验下方分层透视示例</p>
+      <div id="message-examples" class="message-examples"></div>
+    </div>
     <aside id="card" class="card" hidden></aside>
     <div id="drop-hint" class="drop-hint" hidden>松开鼠标以打开文件</div>
     <div id="export-status" class="export-status" role="status" aria-live="polite" hidden></div>
@@ -60,7 +97,7 @@
       <h2 id="print-title">打印 / 导出 PDF</h2>
       <button id="print-close" class="btn" type="button">关闭</button>
     </div>
-    <p class="print-help">完整流程图将等比缩放到一页，保留当前筛选高亮。在系统打印窗口选择“另存为 PDF”，建议关闭页眉和页脚。长流程图建议使用工具栏「导出 SVG」或「导出 PNG」，以便放大查看。</p>
+    <p class="print-help">完整流程图将等比缩放到一页，保留当前筛选高亮与子流程展开状态。在系统打印窗口选择“另存为 PDF”，建议关闭页眉和页脚。长流程图建议使用工具栏「导出 SVG」或「导出 PNG」，以便放大查看。</p>
     <div class="print-settings">
       <label class="field">纸张
         <select id="print-paper"><option value="A4">A4</option><option value="A3">A3</option></select>
@@ -81,6 +118,8 @@
   </dialog>
   <script src="vendor/bpmn-js/bpmn-navigated-viewer.production.min.js"></script>
   <script src="properties.js"></script>
+  <script src="hierarchy.js"></script>
+  <script src="examples.js"></script>
   <script src="print.js"></script>
   <script src="swimlanes.js"></script>
   <script src="app.js"></script>

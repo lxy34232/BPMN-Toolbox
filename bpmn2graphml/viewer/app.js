@@ -1,8 +1,10 @@
-/* BPMN 属性查看器：打开文件、驱动 bpmn-js、筛选高亮、详情卡与连线文本复制。 */
+/* BPMN 分层透视与属性查看器：文件/示例加载、多层子流程原位展开与聚焦钻取、筛选透视、泳道视图、触摸导航与导出。 */
 (function () {
   "use strict";
 
   var P = window.B2GProps;
+  var H = window.B2GHierarchy;
+  var EXAMPLES = window.B2GExamples || [];
   var NO_DI_MESSAGE = "该文件没有图形布局信息（BPMNDI），无法显示流程图；" +
     "可先经 yEd 布局并用本工具转回 BPMN 后再查看。";
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -21,17 +23,31 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var ui = {
-    fileInput: $("file-input"), fileName: $("file-name"), attrSelect: $("attr-select"),
-    chips: $("chips"), clearBtn: $("clear-btn"), fitBtn: $("fit-btn"), stage: $("stage"),
-    message: $("message"), card: $("card"), dropHint: $("drop-hint"),
+    toolbar: $("toolbar"), fileInput: $("file-input"), exampleSelect: $("example-select"),
+    fileName: $("file-name"), mobileToolsBtn: $("mobile-tools-btn"),
+    attrSelect: $("attr-select"), chips: $("chips"), clearBtn: $("clear-btn"),
+    fitBtn: $("fit-btn"), stage: $("stage"), message: $("message"),
+    messageText: $("message-text"), messageExamples: $("message-examples"),
+    card: $("card"), dropHint: $("drop-hint"),
     printBtn: $("print-btn"), printDialog: $("print-dialog"), printClose: $("print-close"),
     printPaper: $("print-paper"), printOrientation: $("print-orientation"),
     printStatus: $("print-status"), printPreview: $("print-preview"), printConfirm: $("print-confirm"),
     exportSvgBtn: $("export-svg-btn"), exportPngBtn: $("export-png-btn"), exportStatus: $("export-status"),
     canvas: $("canvas"), scrollX: $("scroll-x"), scrollY: $("scroll-y"),
     scrollXSize: $("scroll-x-size"), scrollYSize: $("scroll-y-size"),
-    laneAttr: $("lane-attr"), laneReset: $("lane-reset"), laneHeader: $("lane-header"), themeBtn: $("theme-btn")
+    laneAttr: $("lane-attr"), laneReset: $("lane-reset"), laneHeader: $("lane-header"), themeBtn: $("theme-btn"),
+    hierarchyBar: $("hierarchy-bar"), hierarchyBackBtn: $("hierarchy-back-btn"),
+    hierarchyBreadcrumbs: $("hierarchy-breadcrumbs"), hierarchySummary: $("hierarchy-summary"),
+    hierarchyTreeBtn: $("hierarchy-tree-btn"), hierarchyExpandAllBtn: $("hierarchy-expand-all-btn"),
+    hierarchyCollapseAllBtn: $("hierarchy-collapse-all-btn"),
+    hierarchyDrawer: $("hierarchy-drawer"), hierarchyDrawerClose: $("hierarchy-drawer-close"),
+    hierarchyTree: $("hierarchy-tree"),
+    zoomDock: $("zoom-dock"), zoomInBtn: $("zoom-in-btn"), zoomOutBtn: $("zoom-out-btn"), zoomFitBtn: $("zoom-fit-btn")
   };
+
+  function isMobileViewport() {
+    return window.innerWidth <= 768;
+  }
 
   function setTheme(theme) {
     var dark = theme === "dark";
@@ -49,6 +65,14 @@
     setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
 
+  if (ui.mobileToolsBtn) {
+    ui.mobileToolsBtn.addEventListener("click", function () {
+      var open = ui.toolbar.classList.toggle("mobile-tools-open");
+      ui.mobileToolsBtn.setAttribute("aria-expanded", String(open));
+      ui.mobileToolsBtn.textContent = open ? "收起工具" : "筛选与工具";
+    });
+  }
+
   // CSS 变量即时更新默认图形颜色；独立导出时使用浅色回退值。
   var viewer = new window.BpmnJS({ container: "#canvas", bpmnRenderer: {
     defaultFillColor: "var(--diagram-node-fill, #ffffff)",
@@ -57,13 +81,33 @@
   } });
   var canvas = viewer.get("canvas");
   var registry = viewer.get("elementRegistry");
+  var overlays = viewer.get("overlays");
   var laneView = window.B2GLanes.create(viewer, moveLane, ui.laneHeader);
   var laneOrders = new Map();
   var activeLaneAttr = "";
   var activeLanes = [];
 
-  var state = { nodes: [], byId: {}, attr: null, entries: [], selected: [], loaded: false };
-  var loadSeq = 0;   // 每次打开文件递增；较早的、尚未完成的加载结果一律丢弃
+  var state = {
+    nodes: [],
+    byId: {},
+    allNodes: [],
+    allNodesById: {},
+    attr: null,
+    entries: [],
+    selected: [],
+    loaded: false,
+    sourceName: "",
+    sourceXML: "",
+    hierarchy: null,
+    focusId: null,
+    expandedIds: new Set(),
+    expandedCallActivities: {},
+    idAliases: {},
+    hiddenMatches: {},
+    activeExampleId: ""
+  };
+
+  var loadSeq = 0;   // 每次打开文件或重绘层级递增；较早的、尚未完成的导入一律丢弃
   var importQueue = Promise.resolve();
   var printSeq = 0;
   var printImage = null;
@@ -76,7 +120,9 @@
   var scrollRange = null;
   var syncedScrollX = 0, syncedScrollY = 0;
   var selectedEdgeIds = [];
-  window.b2gViewer = { viewer: viewer, state: state };   // 便于调试与端到端测试
+  var selectedNodeId = null;
+  var lastCardOpenTime = 0;
+  var pulseTimer = 0;
 
   // 解析完成、渲染之前补上排他网关的 X 标记（见 properties.js 中 showGatewayMarkers）
   viewer.on("import.parse.complete", function (event) {
@@ -84,9 +130,40 @@
   });
 
   function showMessage(text, isError) {
-    ui.message.textContent = text;
+    ui.messageText.textContent = text;
     ui.message.classList.toggle("error", !!isError);
     ui.message.hidden = false;
+    renderEmptyExamples();
+  }
+
+  function renderEmptyExamples() {
+    if (!ui.messageExamples) return;
+    ui.messageExamples.innerHTML = "";
+    if (!EXAMPLES.length) return;
+    EXAMPLES.forEach(function (ex) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn accent";
+      btn.textContent = "体验：" + ex.shortTitle;
+      btn.title = ex.description;
+      btn.addEventListener("click", function () { loadExample(ex.id); });
+      ui.messageExamples.appendChild(btn);
+    });
+  }
+
+  function initExampleSelector() {
+    if (!ui.exampleSelect) return;
+    EXAMPLES.forEach(function (ex) {
+      var opt = document.createElement("option");
+      opt.value = ex.id;
+      opt.textContent = ex.shortTitle;
+      opt.title = ex.title;
+      ui.exampleSelect.appendChild(opt);
+    });
+    ui.exampleSelect.addEventListener("change", function () {
+      var id = ui.exampleSelect.value;
+      if (id) loadExample(id);
+    });
   }
 
   function setControlsEnabled(on) {
@@ -98,39 +175,65 @@
     ui.exportPngBtn.disabled = !on || exporting;
     ui.laneAttr.disabled = !on;
     ui.laneReset.disabled = !on || !ui.laneAttr.value;
+    if (ui.zoomDock) ui.zoomDock.hidden = !on;
   }
 
-  function resetView() {
+  function clearCanvasDecorations() {
     closePrint();
     clearHighlightStyles();
     clearEdgeSelection();
+    clearNodeSelection();
+    try { overlays.clear(); } catch (err) { /* 未加载图时忽略 */ }
     laneView.reset();
-    laneOrders.clear();
     activeLaneAttr = "";
-    ui.laneAttr.innerHTML = '<option value="">原始布局</option>';
     activeLanes = [];
     ui.stage.classList.remove("has-lanes");
-    canvas.resized();
     scrollRange = null;
     ++exportSeq;
     exporting = false;
     ui.exportStatus.hidden = true;
+    hideCard();
+  }
+
+  function resetAllState() {
+    clearCanvasDecorations();
+    laneOrders.clear();
+    ui.laneAttr.innerHTML = '<option value="">原始布局</option>';
+    ui.attrSelect.innerHTML = "";
+    ui.chips.innerHTML = "";
     state.nodes = [];
     state.byId = {};
+    state.allNodes = [];
+    state.allNodesById = {};
     state.attr = null;
     state.entries = [];
     state.selected = [];
     state.loaded = false;
-    ui.attrSelect.innerHTML = "";
-    ui.chips.innerHTML = "";
-    hideCard();
+    state.sourceName = "";
+    state.sourceXML = "";
+    state.hierarchy = null;
+    state.focusId = null;
+    state.expandedIds = new Set();
+    state.expandedCallActivities = {};
+    state.idAliases = {};
+    state.hiddenMatches = {};
+    closeHierarchyDrawer();
+    ui.hierarchyBar.hidden = true;
     setControlsEnabled(false);
+    canvas.resized();
     scheduleScrollbars();
   }
 
-  function openText(name, text) {
+  function clearCanvas(token) {
+    importQueue = importQueue.then(function () { if (token === loadSeq) viewer.clear(); });
+    return importQueue;
+  }
+
+  function openText(name, text, exampleId) {
     var token = ++loadSeq;
-    resetView();
+    resetAllState();
+    state.activeExampleId = exampleId || "";
+    if (ui.exampleSelect) ui.exampleSelect.value = state.activeExampleId;
     ui.fileName.textContent = name;
     ui.fileName.title = name;
     var doc = new DOMParser().parseFromString(text, "application/xml");
@@ -142,33 +245,132 @@
       showMessage("「" + name + "」：" + NO_DI_MESSAGE, true);
       return clearCanvas(token);
     }
-    // 导入排队依次进行：较早发起、尚未开始的导入直接跳过，保证画布与面板始终对应最后打开的文件
+    state.sourceName = name;
+    state.sourceXML = text;
+    state.allNodes = P.extractNodes(doc);
+    state.allNodesById = {};
+    state.allNodes.forEach(function (n) { state.allNodesById[n.id] = n; });
+    state.hierarchy = H ? H.analyzeHierarchy(doc) : null;
+    state.focusId = null;
+    state.expandedIds = new Set(H && state.hierarchy ? H.defaultExpandedIds(state.hierarchy) : []);
+
+    return renderPerspective({ fitViewport: true, token: token });
+  }
+
+  function loadExample(exampleId) {
+    var target = EXAMPLES.find(function (item) { return item.id === exampleId; });
+    if (!target) return Promise.resolve();
+    return openText(target.title, target.xml, target.id);
+  }
+
+  function fitDiagramCleanly() {
+    scrollRange = null;
+    canvas.zoom("fit-viewport", "auto");
+    // 为节点上方浮动的「展开」徽章预留少量安全边距
+    var vb = canvas.viewbox();
+    if (vb && vb.scale > 0 && vb.outer && vb.outer.width > 0 && vb.outer.height > 0) {
+      var marginFactor = isMobileViewport() ? 0.90 : 0.93;
+      var targetScale = Math.min(vb.scale * marginFactor, 1.15);
+      var cx = vb.inner.x + vb.inner.width / 2;
+      var cy = vb.inner.y + vb.inner.height / 2;
+      var width = vb.outer.width / targetScale;
+      var height = vb.outer.height / targetScale;
+      canvas.viewbox({ x: cx - width / 2, y: cy - height / 2, width: width, height: height });
+    }
+    scheduleScrollbars();
+  }
+
+  function focusElementOnCanvas(elementId, pulse) {
+    var el = registry.get(elementId);
+    if (!el || !Number.isFinite(el.x) || !Number.isFinite(el.width)) {
+      fitDiagramCleanly();
+      return;
+    }
+    var vb = canvas.viewbox();
+    var stageW = ui.canvas.clientWidth || (vb.outer && vb.outer.width) || 800;
+    var stageH = ui.canvas.clientHeight || (vb.outer && vb.outer.height) || 500;
+    var padX = isMobileViewport() ? 22 : Math.max(76, el.width * 0.14);
+    var padY = isMobileViewport() ? 28 : Math.max(64, el.height * 0.18);
+    var scale = Math.min(stageW / (el.width + padX * 2), stageH / (el.height + padY * 2));
+    scale = Math.max(0.24, Math.min(1.12, scale));
+    var cx = el.x + el.width / 2;
+    var cy = el.y + el.height / 2;
+    var width = stageW / scale;
+    var height = stageH / scale;
+    scrollRange = null;
+    canvas.viewbox({ x: cx - width / 2, y: cy - height / 2, width: width, height: height });
+    scheduleScrollbars();
+
+    if (pulse) {
+      window.clearTimeout(pulseTimer);
+      canvas.addMarker(elementId, "b2g-just-expanded");
+      pulseTimer = window.setTimeout(function () {
+        if (registry.get(elementId)) canvas.removeMarker(elementId, "b2g-just-expanded");
+      }, 1300);
+    }
+  }
+
+  function renderPerspective(options) {
+    options = options || {};
+    var token = options.token || ++loadSeq;
+    var prevAttr = options.preserveFilter ? state.attr : null;
+    var prevSelected = options.preserveFilter ? state.selected.slice() : [];
+    var prevLaneAttr = options.preserveLane ? activeLaneAttr : "";
+
+    var viewResult = H ? H.buildViewXML(state.sourceXML, {
+      focusId: state.focusId,
+      expandedIds: Array.from(state.expandedIds)
+    }) : { xml: state.sourceXML, expandedCallActivities: {}, idAliases: {} };
+
+    var viewDoc = new DOMParser().parseFromString(viewResult.xml, "application/xml");
+
     importQueue = importQueue.then(function () {
       if (token !== loadSeq) return;
-      return viewer.importXML(text).then(function () { onImported(token, doc); });
+      return viewer.importXML(viewResult.xml).then(function () {
+        onViewImported(token, viewDoc, viewResult, {
+          prevAttr: prevAttr,
+          prevSelected: prevSelected,
+          prevLaneAttr: prevLaneAttr,
+          fitViewport: options.fitViewport !== false,
+          focusElementId: options.focusElementId || null,
+          pulseElementId: options.pulseElementId || null
+        });
+      });
     }).catch(function (err) {
       if (token !== loadSeq) return;
       viewer.clear();
-      showMessage("无法显示「" + name + "」：" + (err && err.message ? err.message : err), true);
+      showMessage("无法显示「" + state.sourceName + "」：" + (err && err.message ? err.message : err), true);
     });
     return importQueue;
   }
 
-  function clearCanvas(token) {
-    // 排在进行中的导入之后再清空，避免旧文件稍后画到画布上
-    importQueue = importQueue.then(function () { if (token === loadSeq) viewer.clear(); });
-    return importQueue;
-  }
-
-  function onImported(token, doc) {
+  function onViewImported(token, viewDoc, viewResult, opts) {
     if (token !== loadSeq) return;
-    resetView();
+    clearCanvasDecorations();
     ui.message.hidden = true;
-    canvas.zoom("fit-viewport", "auto");
-    state.nodes = P.extractNodes(doc).filter(function (n) { return registry.get(n.id); });
+    state.expandedCallActivities = viewResult.expandedCallActivities || {};
+    state.idAliases = viewResult.idAliases || {};
+
+    var activeRoot = canvas.getRootElement();
+    state.nodes = P.extractNodes(viewDoc).filter(function (n) {
+      var el = registry.get(n.id);
+      return el && canvas.findRoot(el) === activeRoot;
+    }).map(function (n) {
+      // 保留 CallActivity 展开后的原始类型标记，确保详情卡与筛选准确
+      if (state.expandedCallActivities[n.id]) {
+        return { id: n.id, type: "callActivity", name: n.name, props: n.props };
+      }
+      return n;
+    });
+    state.byId = {};
     state.nodes.forEach(function (n) { state.byId[n.id] = n; });
     state.loaded = true;
-    var attrs = P.listAttributes(state.nodes);
+
+    // 筛选属性下拉列表合并全局属性（便于在顶层筛选深层属性并看到「透视命中」提示）
+    var attrPool = state.hierarchy && state.hierarchy.hasHierarchy ? state.allNodes : state.nodes;
+    var attrs = P.listAttributes(attrPool);
+    ui.attrSelect.innerHTML = "";
+    ui.laneAttr.innerHTML = '<option value="">原始布局</option>';
     attrs.forEach(function (a) {
       var opt = document.createElement("option");
       opt.value = a;
@@ -179,18 +381,61 @@
       laneOpt.textContent = a;
       ui.laneAttr.appendChild(laneOpt);
     });
-    setAttr(attrs.indexOf(P.SOURCE_ATTR) >= 0 ? P.SOURCE_ATTR : P.TYPE_ATTR);
+
+    var targetAttr = opts.prevAttr && attrs.indexOf(opts.prevAttr) >= 0
+      ? opts.prevAttr
+      : (attrs.indexOf(P.SOURCE_ATTR) >= 0 ? P.SOURCE_ATTR : (attrs.length > 1 ? attrs[1] : P.TYPE_ATTR));
+
+    setAttr(targetAttr, opts.prevSelected);
+
+    if (opts.prevLaneAttr && attrs.indexOf(opts.prevLaneAttr) >= 0) {
+      ui.laneAttr.value = opts.prevLaneAttr;
+      applyLaneView();
+    } else if (opts.focusElementId && registry.get(opts.focusElementId)) {
+      focusElementOnCanvas(opts.focusElementId, Boolean(opts.pulseElementId));
+    } else if (opts.fitViewport) {
+      fitDiagramCleanly();
+    }
+
+    renderHierarchyBar();
+    renderHierarchyDrawer();
+    renderHierarchyOverlays();
     setControlsEnabled(true);
     scheduleScrollbars();
   }
 
-  function setAttr(attr) {
+  /* -------------------- 属性筛选与分层透视命中计算 -------------------- */
+
+  function setAttr(attr, keepSelected) {
     state.attr = attr;
-    state.selected = [];
-    state.entries = P.buildIndex(state.nodes, attr).map(function (entry, index) {
-      entry.color = colorAt(index);
-      return entry;
-    });
+    var visibleIndex = P.buildIndex(state.nodes, attr);
+    var visibleByVal = {};
+    visibleIndex.forEach(function (e) { visibleByVal[e.value] = e.ids; });
+
+    if (state.hierarchy && state.hierarchy.hasHierarchy) {
+      var allIndex = P.buildIndex(state.allNodes, attr);
+      var visibleSet = new Set(state.nodes.map(function (n) { return n.id; }));
+      state.entries = allIndex.map(function (entry, index) {
+        var visIds = visibleByVal[entry.value] || [];
+        var hiddenCount = 0;
+        entry.ids.forEach(function (id) { if (!visibleSet.has(id)) hiddenCount++; });
+        return {
+          value: entry.value,
+          ids: visIds,
+          hiddenCount: hiddenCount,
+          color: colorAt(index)
+        };
+      });
+    } else {
+      state.entries = visibleIndex.map(function (entry, index) {
+        entry.hiddenCount = 0;
+        entry.color = colorAt(index);
+        return entry;
+      });
+    }
+
+    var validValues = new Set(state.entries.map(function (e) { return e.value; }));
+    state.selected = (keepSelected || []).filter(function (v) { return validValues.has(v); });
     ui.attrSelect.value = attr;
     renderChips();
     applyHighlight();
@@ -201,6 +446,416 @@
     var hue = ((index - PALETTE.length) * 137.508 + 25) % 360;
     return { stroke: "hsl(" + hue + ",65%,38%)", fill: "hsl(" + hue + ",80%,92%)" };
   }
+
+  function renderChips() {
+    ui.chips.innerHTML = "";
+    state.entries.forEach(function (entry) {
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip" + (entry.value === P.UNSET ? " unset" : "") +
+        (state.selected.indexOf(entry.value) >= 0 ? " on" : "");
+      chip.dataset.value = entry.value;
+      chip.style.setProperty("--chip-stroke", entry.color.stroke);
+      chip.style.setProperty("--chip-fill", entry.color.fill);
+      chip.setAttribute("aria-pressed", String(state.selected.indexOf(entry.value) >= 0));
+      var countLabel = entry.hiddenCount > 0
+        ? (entry.ids.length > 0 ? "· " + entry.ids.length + " (+" + entry.hiddenCount + "子层)" : "· 子层 " + entry.hiddenCount)
+        : "· " + entry.ids.length;
+      chip.title = entry.value + "；" + (entry.hiddenCount > 0
+        ? "当前画布 " + entry.ids.length + " 个，折叠子流程内另含 " + entry.hiddenCount + " 个"
+        : "节点颜色与标签对应，同时匹配多个已选取值的节点使用分段底色");
+      chip.textContent = entry.value;
+      var count = document.createElement("span");
+      count.className = "count";
+      count.textContent = countLabel;
+      chip.appendChild(count);
+      chip.addEventListener("click", function () { toggleValue(entry.value); });
+      ui.chips.appendChild(chip);
+    });
+  }
+
+  function toggleValue(value) {
+    var i = state.selected.indexOf(value);
+    if (i >= 0) state.selected.splice(i, 1);
+    else state.selected.push(value);
+    renderChips();
+    applyHighlight();
+  }
+
+  /* -------------------- 分层透视控制（展开 / 收起 / 聚焦 / 目录） -------------------- */
+
+  function descendantExpandableIds(containerId) {
+    var h = state.hierarchy;
+    if (!h || !h.hasHierarchy) return [];
+    var out = [];
+    function rec(cid) {
+      (h.childrenByContainer[cid] || []).forEach(function (subId) {
+        out.push(subId);
+        rec(subId);
+      });
+    }
+    rec(containerId || h.rootId);
+    return out;
+  }
+
+  function toggleExpand(nodeId) {
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !h.nodes[nodeId]) return;
+    var expanding = !state.expandedIds.has(nodeId);
+    if (expanding) {
+      // 如果目标在当前聚焦层内的某个折叠祖先之中，先一并展开其祖先
+      var meta = h.nodes[nodeId];
+      var path = meta.path || [];
+      var startIdx = state.focusId ? path.indexOf(state.focusId) + 1 : 1;
+      for (var i = Math.max(1, startIdx); i < path.length; i++) {
+        state.expandedIds.add(path[i]);
+      }
+      state.expandedIds.add(nodeId);
+    } else {
+      state.expandedIds.delete(nodeId);
+    }
+    renderPerspective({
+      preserveFilter: true,
+      preserveLane: true,
+      fitViewport: false,
+      focusElementId: nodeId,
+      pulseElementId: expanding ? nodeId : null
+    });
+  }
+
+  function enterFocus(nodeId) {
+    var h = state.hierarchy;
+    if (!state.loaded || !h) return;
+    if (nodeId && !h.nodes[nodeId]) return;
+    state.focusId = nodeId || null;
+    closeHierarchyDrawer();
+    renderPerspective({
+      preserveFilter: true,
+      preserveLane: false,
+      fitViewport: true
+    });
+  }
+
+  function goUpLevel() {
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !state.focusId) return;
+    var meta = h.nodes[state.focusId];
+    if (!meta || !meta.parentContainerId || meta.parentContainerId === h.rootId) {
+      enterFocus(null);
+    } else {
+      enterFocus(meta.parentContainerId);
+    }
+  }
+
+  function expandAll() {
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !h.hasHierarchy) return;
+    descendantExpandableIds(state.focusId || h.rootId).forEach(function (id) {
+      state.expandedIds.add(id);
+    });
+    renderPerspective({ preserveFilter: true, preserveLane: true, fitViewport: true });
+  }
+
+  function collapseAll() {
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !h.hasHierarchy) return;
+    descendantExpandableIds(state.focusId || h.rootId).forEach(function (id) {
+      state.expandedIds.delete(id);
+    });
+    renderPerspective({ preserveFilter: true, preserveLane: true, fitViewport: true });
+  }
+
+  function locateNode(nodeId) {
+    var h = state.hierarchy;
+    if (!state.loaded || !h) return;
+    // 如果节点已在当前画布，直接定位并选中；否则展开其祖先后再定位
+    if (registry.get(nodeId) && canvas.findRoot(registry.get(nodeId)) === canvas.getRootElement()) {
+      focusElementOnCanvas(nodeId, true);
+      var el = registry.get(nodeId);
+      var node = state.byId[nodeId];
+      if (node && el) {
+        selectNode(nodeId);
+        showCard(node, el);
+      }
+      if (isMobileViewport()) closeHierarchyDrawer();
+      return;
+    }
+    var meta = h.nodes[nodeId];
+    if (!meta) return;
+    // 确保处于包含它的聚焦层或回到顶层
+    if (state.focusId && meta.path.indexOf(state.focusId) < 0) {
+      state.focusId = null;
+    }
+    var startIdx = state.focusId ? meta.path.indexOf(state.focusId) + 1 : 1;
+    for (var i = Math.max(1, startIdx); i < meta.path.length - 1; i++) {
+      state.expandedIds.add(meta.path[i]);
+    }
+    if (isMobileViewport()) closeHierarchyDrawer();
+    renderPerspective({
+      preserveFilter: true,
+      preserveLane: true,
+      fitViewport: false,
+      focusElementId: nodeId,
+      pulseElementId: nodeId
+    });
+  }
+
+  function renderHierarchyBar() {
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !h.hasHierarchy) {
+      ui.hierarchyBar.hidden = true;
+      return;
+    }
+    ui.hierarchyBar.hidden = false;
+    ui.hierarchyBackBtn.hidden = !state.focusId;
+
+    var trail = H.ancestorTrail(h, state.focusId);
+    ui.hierarchyBreadcrumbs.innerHTML = "";
+    trail.forEach(function (crumb, index) {
+      if (index > 0) {
+        var sep = document.createElement("span");
+        sep.className = "crumb-sep";
+        sep.setAttribute("aria-hidden", "true");
+        sep.textContent = "›";
+        ui.hierarchyBreadcrumbs.appendChild(sep);
+      }
+      var btn = document.createElement("button");
+      btn.type = "button";
+      var isCurrent = index === trail.length - 1;
+      btn.className = "crumb-btn" + (isCurrent ? " current" : "");
+      var tag = document.createElement("span");
+      tag.className = "level-tag l" + Math.min(3, crumb.depth + 1);
+      tag.textContent = "L" + (crumb.depth + 1);
+      btn.appendChild(tag);
+      var label = document.createElement("span");
+      label.textContent = crumb.name;
+      btn.appendChild(label);
+      if (!isCurrent) {
+        btn.title = "返回「" + crumb.name + "」层级";
+        btn.addEventListener("click", function () { enterFocus(crumb.id); });
+      }
+      ui.hierarchyBreadcrumbs.appendChild(btn);
+    });
+
+    var scopeIds = descendantExpandableIds(state.focusId || h.rootId);
+    var expandedCount = scopeIds.filter(function (id) { return state.expandedIds.has(id); }).length;
+    ui.hierarchySummary.textContent = scopeIds.length
+      ? ("已原位展开 " + expandedCount + " / " + scopeIds.length + " 个子流程 · 共 " + (h.maxDepth + 1) + " 层")
+      : "当前层无更深子流程";
+    ui.hierarchyExpandAllBtn.disabled = !scopeIds.length || expandedCount === scopeIds.length;
+    ui.hierarchyCollapseAllBtn.disabled = expandedCount === 0;
+    ui.hierarchyTreeBtn.textContent = "层级目录 (" + h.totalExpandable + ")";
+  }
+
+  function renderHierarchyDrawer() {
+    var h = state.hierarchy;
+    if (!ui.hierarchyTree) return;
+    ui.hierarchyTree.innerHTML = "";
+    if (!h || !h.hasHierarchy) return;
+
+    // 顶层入口项
+    var rootItem = document.createElement("div");
+    rootItem.className = "tree-item" + (!state.focusId ? " is-focused" : "");
+    var rootTop = document.createElement("div");
+    rootTop.className = "tree-row-top";
+    var rootTag = document.createElement("span");
+    rootTag.className = "level-tag l1";
+    rootTag.textContent = "L1";
+    var rootBtn = document.createElement("button");
+    rootBtn.type = "button";
+    rootBtn.className = "tree-name-btn";
+    rootBtn.textContent = h.rootName;
+    rootBtn.title = "返回顶层全流程";
+    rootBtn.addEventListener("click", function () { enterFocus(null); });
+    rootTop.appendChild(rootTag);
+    rootTop.appendChild(rootBtn);
+    rootItem.appendChild(rootTop);
+    ui.hierarchyTree.appendChild(rootItem);
+
+    h.order.forEach(function (id) {
+      var meta = h.nodes[id];
+      var isExpanded = state.expandedIds.has(id);
+      var isFocused = state.focusId === id;
+      var hitCount = state.hiddenMatches[id] || 0;
+
+      var item = document.createElement("div");
+      item.className = "tree-item depth-" + Math.min(3, meta.depth + 1) + (isFocused ? " is-focused" : "");
+
+      var top = document.createElement("div");
+      top.className = "tree-row-top";
+      var tag = document.createElement("span");
+      tag.className = "level-tag l" + Math.min(3, meta.depth + 1);
+      tag.textContent = "L" + (meta.depth + 1);
+      var nameBtn = document.createElement("button");
+      nameBtn.type = "button";
+      nameBtn.className = "tree-name-btn";
+      nameBtn.textContent = meta.name;
+      nameBtn.title = "定位到「" + meta.name + "」";
+      nameBtn.addEventListener("click", function () { locateNode(id); });
+      top.appendChild(tag);
+      top.appendChild(nameBtn);
+      if (hitCount > 0) {
+        var hit = document.createElement("span");
+        hit.className = "tree-hit-tag";
+        hit.textContent = "命中 " + hitCount;
+        top.appendChild(hit);
+      }
+      item.appendChild(top);
+
+      var metaRow = document.createElement("div");
+      metaRow.className = "tree-meta";
+      var info = document.createElement("span");
+      info.textContent = meta.directNodeCount + " 节点" +
+        (meta.nestedSubProcessIds.length ? " · 含深层子流程" : "") +
+        (meta.sourceKind === "callActivity" ? " · 调用" : "");
+      metaRow.appendChild(info);
+
+      var actions = document.createElement("div");
+      actions.className = "tree-actions";
+
+      var expBtn = document.createElement("button");
+      expBtn.type = "button";
+      expBtn.className = "tree-mini-btn" + (isExpanded ? " active" : "");
+      expBtn.textContent = isExpanded ? "收起" : "展开";
+      expBtn.addEventListener("click", function () {
+        if (state.focusId && meta.path.indexOf(state.focusId) < 0) state.focusId = null;
+        if (isMobileViewport()) closeHierarchyDrawer();
+        toggleExpand(id);
+      });
+
+      var focBtn = document.createElement("button");
+      focBtn.type = "button";
+      focBtn.className = "tree-mini-btn" + (isFocused ? " active" : "");
+      focBtn.textContent = isFocused ? "当前层" : "聚焦";
+      focBtn.disabled = isFocused;
+      focBtn.addEventListener("click", function () { enterFocus(id); });
+
+      actions.appendChild(expBtn);
+      actions.appendChild(focBtn);
+      metaRow.appendChild(actions);
+      item.appendChild(metaRow);
+      ui.hierarchyTree.appendChild(item);
+    });
+  }
+
+  function closeHierarchyDrawer() {
+    if (!ui.hierarchyDrawer) return;
+    ui.hierarchyDrawer.hidden = true;
+    ui.hierarchyTreeBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleHierarchyDrawer() {
+    if (!ui.hierarchyDrawer) return;
+    var nextOpen = ui.hierarchyDrawer.hidden;
+    ui.hierarchyDrawer.hidden = !nextOpen;
+    ui.hierarchyTreeBtn.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) {
+      hideCard();
+      renderHierarchyDrawer();
+    }
+  }
+
+  function renderHierarchyOverlays() {
+    try { overlays.remove({ type: "b2g-hierarchy" }); } catch (err) { /* ignore */ }
+    registry.getAll().forEach(function (el) {
+      canvas.removeMarker(el.id, "b2g-has-sub");
+      canvas.removeMarker(el.id, "b2g-expanded-sub");
+      canvas.removeMarker(el.id, "b2g-depth-1");
+      canvas.removeMarker(el.id, "b2g-depth-2");
+    });
+
+    var h = state.hierarchy;
+    if (!state.loaded || !h || !h.hasHierarchy) return;
+    var activeRoot = canvas.getRootElement();
+
+    h.order.forEach(function (id) {
+      var el = registry.get(id);
+      if (!el || canvas.findRoot(el) !== activeRoot) return;
+      var meta = h.nodes[id];
+      var isExpanded = state.expandedIds.has(id);
+
+      var wrapper = document.createElement("div");
+      wrapper.className = "b2g-overlay-pill";
+      ["mousedown", "pointerdown", "dblclick"].forEach(function (evtName) {
+        wrapper.addEventListener(evtName, function (e) { e.stopPropagation(); });
+      });
+
+      if (!isExpanded) {
+        wrapper.classList.add("centered");
+        canvas.addMarker(id, "b2g-has-sub");
+        var expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "b2g-overlay-btn b2g-expand-btn";
+        expandBtn.dataset.nodeId = id;
+        expandBtn.textContent = "⊕ " + meta.directNodeCount + "步" +
+          (meta.nestedSubProcessIds.length ? "·多层" : "");
+        expandBtn.title = "原位展开「" + meta.name + "」子流程（也可双击节点）";
+        expandBtn.setAttribute("aria-label", "原位展开" + meta.name);
+        expandBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          toggleExpand(id);
+        });
+        wrapper.appendChild(expandBtn);
+
+        var hiddenHits = state.hiddenMatches[id] || 0;
+        if (hiddenHits > 0) {
+          var hitBadge = document.createElement("span");
+          hitBadge.className = "b2g-overlay-hit";
+          hitBadge.textContent = "命中 " + hiddenHits;
+          hitBadge.title = "折叠子流程内部有 " + hiddenHits + " 个节点匹配当前筛选";
+          wrapper.appendChild(hitBadge);
+        }
+
+        var overlayScale = isMobileViewport() ? { min: 0.58, max: 1.08 } : { min: 0.78, max: 1.15 };
+        overlays.add(id, "b2g-hierarchy", {
+          position: { top: -5, left: Math.round((el.width || 148) / 2) },
+          scale: overlayScale,
+          html: wrapper
+        });
+      } else {
+        wrapper.classList.add("align-right");
+        canvas.addMarker(id, "b2g-expanded-sub");
+        canvas.addMarker(id, meta.depth >= 2 ? "b2g-depth-2" : "b2g-depth-1");
+
+        var focusBtn = document.createElement("button");
+        focusBtn.type = "button";
+        focusBtn.className = "b2g-overlay-btn b2g-focus-btn";
+        focusBtn.textContent = "↗ 聚焦";
+        focusBtn.title = "单独聚焦浏览「" + meta.name + "」层级";
+        focusBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          enterFocus(id);
+        });
+
+        var collapseBtn = document.createElement("button");
+        collapseBtn.type = "button";
+        collapseBtn.className = "b2g-overlay-btn";
+        collapseBtn.textContent = "− 收起";
+        collapseBtn.title = "收起「" + meta.name + "」子流程";
+        collapseBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          toggleExpand(id);
+        });
+
+        wrapper.appendChild(focusBtn);
+        wrapper.appendChild(collapseBtn);
+
+        overlays.add(id, "b2g-hierarchy", {
+          position: { top: 8, right: 10 },
+          scale: isMobileViewport() ? { min: 0.62, max: 1.08 } : { min: 0.78, max: 1.15 },
+          html: wrapper
+        });
+      }
+    });
+  }
+
+  ui.hierarchyBackBtn.addEventListener("click", goUpLevel);
+  ui.hierarchyTreeBtn.addEventListener("click", toggleHierarchyDrawer);
+  ui.hierarchyDrawerClose.addEventListener("click", closeHierarchyDrawer);
+  ui.hierarchyExpandAllBtn.addEventListener("click", expandAll);
+  ui.hierarchyCollapseAllBtn.addEventListener("click", collapseAll);
+
+  /* -------------------- 泳道视图 -------------------- */
 
   function moveLane(value, direction) {
     var index = activeLanes.findIndex(function (lane) { return lane.value === value; });
@@ -230,6 +885,7 @@
     if (!state.loaded) return;
     hideCard();
     clearEdgeSelection();
+    clearNodeSelection();
     closePrint();
     clearHighlightStyles();
     ++exportSeq;
@@ -254,7 +910,7 @@
         activeLanes = [];
         ui.stage.classList.remove("has-lanes");
         canvas.resized();
-        canvas.zoom("fit-viewport", "auto");
+        fitDiagramCleanly();
       }
     } catch (err) {
       laneView.restore();
@@ -266,6 +922,7 @@
       showExportStatus("无法生成泳道视图：" + (err && err.message ? err.message : err), true);
     }
     applyHighlight();
+    renderHierarchyOverlays();
     scrollRange = null;
     canvas.resized();
     scheduleScrollbars();
@@ -277,46 +934,8 @@
     ui.laneAttr.value = "";
     applyLaneView();
   });
-  viewer.on("root.set", function () {
-    if (!state.loaded || !ui.laneAttr.value) return;
-    var token = loadSeq;
-    window.requestAnimationFrame(function () {
-      if (token !== loadSeq || !state.loaded || !ui.laneAttr.value) return;
-      // 进入/退出子流程后，按新画布的节点重新生成泳道。
-      activeLaneAttr = "";
-      applyLaneView();
-    });
-  });
 
-  function renderChips() {
-    ui.chips.innerHTML = "";
-    state.entries.forEach(function (entry) {
-      var chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip" + (entry.value === P.UNSET ? " unset" : "") +
-        (state.selected.indexOf(entry.value) >= 0 ? " on" : "");
-      chip.dataset.value = entry.value;
-      chip.style.setProperty("--chip-stroke", entry.color.stroke);
-      chip.style.setProperty("--chip-fill", entry.color.fill);
-      chip.setAttribute("aria-pressed", String(state.selected.indexOf(entry.value) >= 0));
-      chip.title = entry.value + "；节点颜色与标签对应，同时匹配多个已选取值的节点使用分段底色";
-      chip.textContent = entry.value;
-      var count = document.createElement("span");
-      count.className = "count";
-      count.textContent = "· " + entry.ids.length;
-      chip.appendChild(count);
-      chip.addEventListener("click", function () { toggleValue(entry.value); });
-      ui.chips.appendChild(chip);
-    });
-  }
-
-  function toggleValue(value) {
-    var i = state.selected.indexOf(value);
-    if (i >= 0) state.selected.splice(i, 1);
-    else state.selected.push(value);
-    renderChips();
-    applyHighlight();
-  }
+  /* -------------------- 高亮渲染与折叠节点透视命中 -------------------- */
 
   function baseOf(el) {
     return el.type === "label" && el.labelTarget ? el.labelTarget : el;
@@ -383,7 +1002,18 @@
       canvas.removeMarker(el.id, "b2g-hl");
       canvas.removeMarker(el.id, "b2g-dim");
     });
-    if (!state.selected.length) return;
+
+    var visibleSet = new Set(state.nodes.map(function (n) { return n.id; }));
+    state.hiddenMatches = H && state.hierarchy && state.selected.length
+      ? H.countHiddenMatches(state.hierarchy, state.allNodesById, state.attr, state.selected, visibleSet, P)
+      : {};
+
+    if (!state.selected.length) {
+      renderHierarchyOverlays();
+      renderHierarchyDrawer();
+      return;
+    }
+
     // 按标签的固定顺序分配颜色，避免点击顺序改变节点颜色。
     var matched = new Map(), fills = new Map();
     state.entries.forEach(function (entry) {
@@ -393,10 +1023,23 @@
         matched.get(id).push(entry);
       });
     });
+
+    // 已经展开的父容器如果内部包含命中节点，保持外框清晰可见（不淡化）
+    var keepContainers = new Set();
+    if (state.hierarchy && state.hierarchy.hasHierarchy) {
+      state.hierarchy.order.forEach(function (subId) {
+        if (state.hiddenMatches[subId] > 0) keepContainers.add(subId);
+        if (state.expandedIds.has(subId)) {
+          var desc = state.hierarchy.descendantIdsByNode[subId] || [];
+          if (desc.some(function (did) { return matched.has(did); })) keepContainers.add(subId);
+        }
+      });
+    }
+
     registry.getAll().forEach(function (el) {
-      if (!el.parent) return;                       // 根元素（process）
+      if (!el.parent) return;
       var base = baseOf(el);
-      if (base.waypoints) {                          // 连线及其标签
+      if (base.waypoints) {
         var keep = base.source && base.target && matched.has(base.source.id) && matched.has(base.target.id);
         if (!keep) canvas.addMarker(el.id, "b2g-dim");
         return;
@@ -404,16 +1047,37 @@
       if (matched.has(base.id)) {
         if (el === base) {
           canvas.addMarker(el.id, "b2g-hl");
-          colorShape(el, matched.get(base.id), fills);
+          // 展开后的子流程容器不涂满实心底色，以免遮挡内部高亮节点
+          if (!state.expandedIds.has(base.id)) {
+            colorShape(el, matched.get(base.id), fills);
+          }
         }
-      } else {
+      } else if (!keepContainers.has(base.id)) {
         canvas.addMarker(el.id, "b2g-dim");
       }
     });
+
+    renderHierarchyOverlays();
+    renderHierarchyDrawer();
   }
+
+  /* -------------------- 选中态与详情卡 / 移动端底部抽屉 -------------------- */
 
   function hideCard() {
     ui.card.hidden = true;
+  }
+
+  function clearNodeSelection() {
+    if (selectedNodeId && registry.get(selectedNodeId)) {
+      canvas.removeMarker(selectedNodeId, "b2g-node-selected");
+    }
+    selectedNodeId = null;
+  }
+
+  function selectNode(id) {
+    clearNodeSelection();
+    selectedNodeId = id;
+    if (id && registry.get(id)) canvas.addMarker(id, "b2g-node-selected");
   }
 
   function clearEdgeSelection() {
@@ -468,21 +1132,132 @@
     dl.appendChild(dd);
   }
 
+  function buildSubProcessPanel(meta) {
+    var panel = document.createElement("section");
+    panel.className = "card-sub-panel";
+    panel.setAttribute("aria-label", "子流程分层透视");
+
+    var isExpanded = state.expandedIds.has(meta.id);
+    var hiddenHits = state.hiddenMatches[meta.id] || 0;
+
+    var metaRow = document.createElement("div");
+    metaRow.className = "card-sub-meta";
+
+    var lvl = document.createElement("span");
+    lvl.className = "level-tag l" + Math.min(3, meta.depth + 1);
+    lvl.textContent = "L" + (meta.depth + 1);
+    metaRow.appendChild(lvl);
+
+    var badge = document.createElement("span");
+    badge.className = "card-sub-badge";
+    badge.textContent = (meta.sourceKind === "callActivity" ? "调用子流程" : "嵌套子流程") +
+      " · " + meta.directNodeCount + " 个节点";
+    metaRow.appendChild(badge);
+
+    if (meta.nestedSubProcessIds.length) {
+      var nestedBadge = document.createElement("span");
+      nestedBadge.className = "card-sub-badge";
+      nestedBadge.textContent = "含深层子流程";
+      metaRow.appendChild(nestedBadge);
+    }
+
+    if (hiddenHits > 0) {
+      var hitPill = document.createElement("span");
+      hitPill.className = "card-sub-hit";
+      hitPill.textContent = "内部命中筛选 " + hiddenHits;
+      metaRow.appendChild(hitPill);
+    }
+    panel.appendChild(metaRow);
+
+    var actions = document.createElement("div");
+    actions.className = "card-sub-actions";
+
+    var expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "btn primary";
+    expandBtn.textContent = isExpanded ? "⊟ 收起子流程" : "⊞ 原位展开子流程";
+    expandBtn.addEventListener("click", function () { toggleExpand(meta.id); });
+
+    var focusBtn = document.createElement("button");
+    focusBtn.type = "button";
+    focusBtn.className = "btn accent";
+    focusBtn.textContent = "↗ 聚焦浏览此层";
+    focusBtn.addEventListener("click", function () { enterFocus(meta.id); });
+
+    actions.appendChild(expandBtn);
+    actions.appendChild(focusBtn);
+    panel.appendChild(actions);
+
+    if (meta.innerPreview && meta.innerPreview.length) {
+      var preview = document.createElement("div");
+      preview.className = "card-sub-preview";
+      meta.innerPreview.forEach(function (step) {
+        var item = document.createElement(step.hasSubProcess ? "button" : "span");
+        if (step.hasSubProcess) item.type = "button";
+        item.className = "preview-step" + (step.hasSubProcess ? " nested" : "");
+        item.textContent = (step.hasSubProcess ? "⊕ " : "") + step.name;
+        if (step.hasSubProcess) {
+          item.title = "点击展开下一级子流程「" + step.name + "」";
+          item.addEventListener("click", function () {
+            state.expandedIds.add(meta.id);
+            state.expandedIds.add(step.id);
+            renderPerspective({
+              preserveFilter: true,
+              preserveLane: true,
+              fitViewport: false,
+              focusElementId: step.id,
+              pulseElementId: step.id
+            });
+          });
+        }
+        preview.appendChild(item);
+      });
+      panel.appendChild(preview);
+    }
+
+    return panel;
+  }
+
   function showCard(node, shape) {
     ui.card.innerHTML = "";
     ui.card.classList.remove("connection-card");
+    lastCardOpenTime = Date.now();
+
+    var handle = document.createElement("div");
+    handle.className = "card-sheet-handle";
+    handle.setAttribute("aria-hidden", "true");
+    ui.card.appendChild(handle);
+
     var status = document.createElement("p");
     status.className = "copy-status";
     status.setAttribute("role", "status");
     status.hidden = true;
+
     var heading = document.createElement("div");
     heading.className = "card-heading";
     var title = document.createElement("h3");
     title.textContent = node.name || "（无名称）";
     title.tabIndex = -1;
     heading.appendChild(title);
-    heading.appendChild(fieldCopyButton(node.name, title, "节点名称", status));
+
+    var headActions = document.createElement("div");
+    headActions.className = "card-heading-actions";
+    headActions.appendChild(fieldCopyButton(node.name, title, "节点名称", status));
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "icon-close-btn";
+    closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", "关闭详情卡");
+    closeBtn.addEventListener("click", function () { hideCard(); clearNodeSelection(); });
+    headActions.appendChild(closeBtn);
+    heading.appendChild(headActions);
     ui.card.appendChild(heading);
+
+    var subMeta = state.hierarchy && state.hierarchy.nodes[node.id];
+    if (subMeta) {
+      ui.card.appendChild(buildSubProcessPanel(subMeta));
+    }
+
     var dl = document.createElement("dl");
     addRow(dl, P.TYPE_ATTR, P.typeLabel(node.type), status);
     addRow(dl, "ID", node.id, status);
@@ -498,6 +1273,11 @@
 
   function positionCard(shape) {
     ui.card.hidden = false;
+    if (isMobileViewport()) {
+      ui.card.style.left = "";
+      ui.card.style.top = "";
+      return;
+    }
 
     var vb = canvas.viewbox();
     var width = ui.card.offsetWidth, height = ui.card.offsetHeight;
@@ -529,7 +1309,6 @@
       selectCardText(target);
       if (!document.execCommand("copy")) throw new Error("请按 Ctrl+C（Mac：⌘C）复制选中的文本。");
     }
-    // 兼容双击 HTML 打开的离线页面，以及浏览器拒绝剪贴板权限的情况。
     return Promise.resolve().then(function () {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         return navigator.clipboard.writeText(text);
@@ -543,6 +1322,13 @@
     if (typeof name !== "string" || !name.trim()) { hideCard(); return; }
     ui.card.innerHTML = "";
     ui.card.classList.add("connection-card");
+    lastCardOpenTime = Date.now();
+
+    var handle = document.createElement("div");
+    handle.className = "card-sheet-handle";
+    handle.setAttribute("aria-hidden", "true");
+    ui.card.appendChild(handle);
+
     var title = document.createElement("h3");
     title.textContent = "连线文字";
     ui.card.appendChild(title);
@@ -591,18 +1377,147 @@
       anchor = { x: point.x, y: point.y, width: 0, height: 0 };
     }
     positionCard(anchor);
-    selectCardText(field);
+    if (!isMobileViewport()) selectCardText(field);
   }
 
   viewer.on("element.click", function (event) {
     var el = baseOf(event.element);
-    if (el.waypoints) { selectEdge(el); showConnectionCard(el, event.element); return; }
+    if (el.waypoints) {
+      clearNodeSelection();
+      selectEdge(el);
+      showConnectionCard(el, event.element);
+      return;
+    }
     clearEdgeSelection();
     var node = state.byId[el.id];
-    if (node) showCard(node, el);
-    else hideCard();
+    if (node) {
+      selectNode(el.id);
+      showCard(node, el);
+    } else {
+      clearNodeSelection();
+      hideCard();
+    }
   });
-  viewer.on("canvas.viewbox.changing", hideCard);
+
+  // 双击含子流程的节点可直接原位展开或收起
+  viewer.on("element.dblclick", function (event) {
+    var el = baseOf(event.element);
+    if (el && state.hierarchy && state.hierarchy.nodes[el.id]) {
+      toggleExpand(el.id);
+    }
+  });
+
+  viewer.on("canvas.viewbox.changing", function () {
+    if (!isMobileViewport() && Date.now() - lastCardOpenTime > 260) hideCard();
+  });
+
+  /* -------------------- 原生移动端触摸平移 + 双指缩放 + 悬浮缩放按钮 -------------------- */
+
+  function setupTouchNavigation() {
+    var drag = null;
+    var pinch = null;
+    var lastTap = { time: 0, x: 0, y: 0, id: "" };
+
+    function isInteractiveTarget(target) {
+      return Boolean(target && target.closest &&
+        target.closest(".b2g-overlay-pill, .bjs-powered-by, button, a, input, select"));
+    }
+
+    function elementIdFromTarget(target) {
+      var g = target && target.closest && target.closest("[data-element-id]");
+      return g ? g.getAttribute("data-element-id") : "";
+    }
+
+    function dist(t1, t2) {
+      return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    }
+
+    function midpoint(t1, t2) {
+      return { x: (t1.clientX + t2.clientX) / 2, y: (t1.clientY + t2.clientY) / 2 };
+    }
+
+    ui.canvas.addEventListener("touchstart", function (e) {
+      if (!state.loaded || isInteractiveTarget(e.target)) return;
+      if (e.touches.length === 1) {
+        var t = e.touches[0];
+        pinch = null;
+        drag = {
+          startX: t.clientX, startY: t.clientY,
+          lastX: t.clientX, lastY: t.clientY,
+          moved: false,
+          elementId: elementIdFromTarget(e.target)
+        };
+      } else if (e.touches.length === 2) {
+        drag = null;
+        var mid = midpoint(e.touches[0], e.touches[1]);
+        var vb = canvas.viewbox();
+        pinch = {
+          startDist: Math.max(10, dist(e.touches[0], e.touches[1])),
+          startScale: vb.scale || 1,
+          lastMid: mid
+        };
+      }
+    }, { passive: false });
+
+    ui.canvas.addEventListener("touchmove", function (e) {
+      if (!state.loaded) return;
+      if (e.touches.length === 1 && drag) {
+        var t = e.touches[0];
+        var total = Math.hypot(t.clientX - drag.startX, t.clientY - drag.startY);
+        if (total > 6) drag.moved = true;
+        if (drag.moved) {
+          e.preventDefault();
+          var dx = t.clientX - drag.lastX;
+          var dy = t.clientY - drag.lastY;
+          drag.lastX = t.clientX;
+          drag.lastY = t.clientY;
+          canvas.scroll({ dx: dx, dy: dy });
+        }
+      } else if (e.touches.length === 2 && pinch) {
+        e.preventDefault();
+        var d = Math.max(10, dist(e.touches[0], e.touches[1]));
+        var mid = midpoint(e.touches[0], e.touches[1]);
+        var rect = ui.canvas.getBoundingClientRect();
+        var panDx = mid.x - pinch.lastMid.x;
+        var panDy = mid.y - pinch.lastMid.y;
+        pinch.lastMid = mid;
+        if (panDx || panDy) canvas.scroll({ dx: panDx, dy: panDy });
+        var nextScale = Math.max(0.18, Math.min(3.5, pinch.startScale * (d / pinch.startDist)));
+        canvas.zoom(nextScale, { x: mid.x - rect.left, y: mid.y - rect.top });
+      }
+    }, { passive: false });
+
+    ui.canvas.addEventListener("touchend", function (e) {
+      if (drag && !drag.moved && e.touches.length === 0) {
+        var now = Date.now();
+        var id = drag.elementId;
+        if (id && state.hierarchy && state.hierarchy.nodes[id] &&
+            lastTap.id === id && now - lastTap.time < 320 &&
+            Math.hypot(drag.startX - lastTap.x, drag.startY - lastTap.y) < 28) {
+          lastTap = { time: 0, x: 0, y: 0, id: "" };
+          toggleExpand(id);
+        } else {
+          lastTap = { time: now, x: drag.startX, y: drag.startY, id: id };
+        }
+      }
+      if (e.touches.length < 2) pinch = null;
+      if (e.touches.length === 0) drag = null;
+    }, { passive: true });
+  }
+  setupTouchNavigation();
+
+  function stepZoom(factor) {
+    if (!state.loaded) return;
+    var vb = canvas.viewbox();
+    var next = Math.max(0.18, Math.min(3.5, (vb.scale || 1) * factor));
+    canvas.zoom(next, "auto");
+  }
+
+  ui.zoomInBtn.addEventListener("click", function () { stepZoom(1.25); });
+  ui.zoomOutBtn.addEventListener("click", function () { stepZoom(0.8); });
+  ui.zoomFitBtn.addEventListener("click", fitDiagramCleanly);
+
+  /* -------------------- 滚动条同步 -------------------- */
 
   function scheduleScrollbars() {
     if (scrollFrame) return;
@@ -613,7 +1528,7 @@
   }
 
   function syncScrollbars() {
-    if (!state.loaded) {
+    if (!state.loaded || isMobileViewport()) {
       scrollRange = null;
       ui.scrollXSize.style.width = "1px";
       ui.scrollYSize.style.height = "1px";
@@ -623,13 +1538,11 @@
     }
     var vb = canvas.viewbox();
     if (!vb.outer.width || !vb.outer.height || !vb.scale) return;
-    // 将整图与当前视口取并集：允许继续使用原有的自由拖动，并涵盖负坐标布局。
     var padding = 24 / vb.scale;
     var left = Math.min(vb.inner.x - padding, vb.x);
     var top = Math.min(vb.inner.y - padding, vb.y);
     var right = Math.max(vb.inner.x + vb.inner.width + padding, vb.x + vb.width);
     var bottom = Math.max(vb.inner.y + vb.inner.height + padding, vb.y + vb.height);
-    // 同一缩放下保持滚动范围稳定，避免拖动滑块时范围收缩导致滑块跳动。
     if (scrollRange && scrollRange.scale === vb.scale) {
       left = Math.min(left, scrollRange.x);
       top = Math.min(top, scrollRange.y);
@@ -641,7 +1554,6 @@
     ui.scrollYSize.style.height = Math.ceil((bottom - top) * vb.scale) + "px";
     ui.scrollX.scrollLeft = (vb.x - left) * vb.scale;
     ui.scrollY.scrollTop = (vb.y - top) * vb.scale;
-    // 原生 scroll 事件异步触发，记住实际值以免同步位置时反过来移动画布。
     syncedScrollX = ui.scrollX.scrollLeft;
     syncedScrollY = ui.scrollY.scrollTop;
   }
@@ -671,6 +1583,8 @@
   if (window.ResizeObserver) new ResizeObserver(resizeCanvas).observe(ui.canvas);
   else window.addEventListener("resize", resizeCanvas);
 
+  /* -------------------- 文件打开、筛选与导出 -------------------- */
+
   function readFile(file) {
     var reader = new FileReader();
     reader.onload = function () { openText(file.name, String(reader.result)); };
@@ -688,10 +1602,7 @@
     renderChips();
     applyHighlight();
   });
-  ui.fitBtn.addEventListener("click", function () {
-    scrollRange = null;
-    canvas.zoom("fit-viewport", "auto");
-  });
+  ui.fitBtn.addEventListener("click", fitDiagramCleanly);
 
   function showExportStatus(text, isError) {
     ui.exportStatus.textContent = text;
@@ -708,7 +1619,6 @@
     try { link.click(); }
     finally {
       link.remove();
-      // 留出时间让浏览器接管下载，再释放文件内容。
       window.setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
     }
   }
@@ -791,7 +1701,6 @@
     ui.printStatus.textContent = "正在生成完整流程图…";
     ui.printConfirm.disabled = true;
     ui.printDialog.showModal();
-    // saveSVG 导出整张图，与当前缩放、平移位置无关；不改变查看器画布。
     viewer.saveSVG().then(function (result) {
       if (token !== printSeq || !ui.printDialog.open) return;
       printImage = window.B2GPrint.prepareSVG(result.svg);
@@ -812,7 +1721,12 @@
     } catch (err) { printError(err); }
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { hideCard(); clearEdgeSelection(); }
+    if (e.key === "Escape") {
+      hideCard();
+      clearEdgeSelection();
+      clearNodeSelection();
+      closeHierarchyDrawer();
+    }
   });
 
   var dragDepth = 0;
@@ -833,14 +1747,34 @@
     if (e.dataTransfer && e.dataTransfer.files.length) readFile(e.dataTransfer.files[0]);
   });
 
-  // 由 `python -m bpmn2graphml view <文件>` 生成的启动页会嵌入要打开的文件
+  initExampleSelector();
+  renderEmptyExamples();
+
+  // 启动顺序：1) CLI 预加载文件 -> 2) URL ?example= 参数 -> 3) 在线访问（如 GitHub Pages）自动打开默认分层示例
   var preload = $("b2g-preload");
   if (preload) {
     var binary = atob(preload.getAttribute("data-base64") || "");
     var bytes = new Uint8Array(binary.length);
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     openText(preload.getAttribute("data-filename") || "BPMN", new TextDecoder("utf-8").decode(bytes));
+  } else {
+    var params = new URLSearchParams(window.location.search || "");
+    var requestedExample = params.get("example");
+    if (requestedExample && EXAMPLES.some(function (ex) { return ex.id === requestedExample; })) {
+      loadExample(requestedExample);
+    } else if (EXAMPLES.length && (window.location.protocol === "http:" || window.location.protocol === "https:")) {
+      loadExample(EXAMPLES[0].id);
+    }
   }
 
-  window.b2gViewer.openText = openText;
+  window.b2gViewer = {
+    viewer: viewer,
+    state: state,
+    openText: openText,
+    loadExample: loadExample,
+    toggleExpand: toggleExpand,
+    enterFocus: enterFocus,
+    expandAll: expandAll,
+    collapseAll: collapseAll
+  };
 })();

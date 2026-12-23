@@ -10,7 +10,7 @@ This project is maintained by an individual. Bug reports and focused contributio
 
 | Feature | Description | Where to start |
 | --- | --- | --- |
-| Diagram viewer | Filter nodes by element type, source process, or custom property. Group nodes into swimlanes and export the highlighted diagram as SVG, PNG, or PDF. | Open the [viewer](bpmn2graphml/viewer/index.html) locally and drop a BPMN file onto it. |
+| Diagram viewer & layered perspective | Expand nested sub-processes and CallActivities in-place or drill into isolated layers, browse the hierarchy outline, filter with hidden-layer hit indicators, group into swimlanes, navigate with mobile touch gestures, and export SVG, PNG, or PDF. | Open the [GitHub Pages live viewer](https://lxy34232.github.io/BPMN-Toolbox/) or launch the local [viewer](bpmn2graphml/viewer/index.html). |
 | Process merging and conversion | Merge BPMN files into GraphML, adjust the layout in yEd, then export one combined BPMN file or split the result by source file. | Use the **BPMN → GraphML** and **GraphML → BPMN** tabs in the desktop app. |
 | Bulk property editing | Group nodes by name across files, add, update, or remove properties in an XLSX or CSV file, and review the import report. | Open the **属性表** (Properties) tab in the desktop app. |
 

@@ -26,6 +26,7 @@ node_modules/
 
 # 放在任意目录的流程、属性表、备份与报告
 *.bpmn
+!/examples/*.bpmn
 *.bpmn.bak
 *.bpmn.tmp
 *.graphml
