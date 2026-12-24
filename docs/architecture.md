@@ -57,7 +57,7 @@ GraphML 中的 `bpmn_id`、`bpmn_origins`、`bpmn_endpoints` 和 `bpmn_sources` 
 
 ### 查看器资源
 
-[viewer/index.html](../bpmn2graphml/viewer/index.html) 以相对路径加载资源。`app.js` 负责文件、画布交互和图形导出，`app.css` 负责界面样式。`properties.js` 提取属性并建立筛选索引，`swimlanes.js` 计算泳道和连线路径，`print.js` 生成打印预览。新增资源时请同时核对 HTML 引用和 `pyproject.toml` 中的打包范围。
+[viewer/index.html](../bpmn2graphml/viewer/index.html) 以相对路径加载资源。`app.js` 负责文件/示例加载、画布交互、触摸导航和图形导出，`app.css` 负责界面与移动端响应式样式。`properties.js` 提取属性并建立筛选索引，`hierarchy.js` 分析多层子流程/调用活动并构建原位展开与聚焦透视视图，`examples.js` 内置离线分层示例（由 `tools/create_hierarchical_examples.py` 生成），`swimlanes.js` 计算泳道和连线路径，`print.js` 生成打印预览。新增资源时请同时核对 HTML 引用和 `pyproject.toml` 中的打包范围。
 
 ## 运行测试
 

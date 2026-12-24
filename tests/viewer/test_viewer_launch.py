@@ -15,7 +15,7 @@ def test_viewer_assets_local():
     html = (VIEWER / "index.html").read_text(encoding="utf-8")
     refs = _refs(html)
     assert any(r.endswith("bpmn-navigated-viewer.production.min.js") for r in refs)
-    assert {"properties.js", "print.js", "swimlanes.js", "app.js", "app.css"} <= set(refs)
+    assert {"properties.js", "hierarchy.js", "examples.js", "print.js", "swimlanes.js", "app.js", "app.css"} <= set(refs)
     for ref in refs:
         if ref.startswith("data:"):
             continue
@@ -66,7 +66,7 @@ def test_launch_page_assets_absolute(tmp_path, samples):
     from bpmn2graphml.viewer_launch import make_launch_page
     text = make_launch_page(samples[0], tmp_path).read_text(encoding="utf-8")
     refs = [r for r in _refs(text) if not r.startswith("data:")]
-    assert len(refs) == 8
+    assert len(refs) == 10
     for ref in refs:
         assert ref.startswith("file:///"), ref
         assert Path(url2pathname(urlparse(ref).path)).is_file(), ref
