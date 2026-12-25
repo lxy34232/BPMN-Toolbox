@@ -2,7 +2,7 @@
 
 [中文](README.md) · **English**
 
-View BPMN 2.0 diagrams in a browser, adjust layouts in yEd, and edit node properties in bulk with Excel or WPS. All three tools run locally. The user interface is in Chinese.
+View and auto-layout BPMN 2.0 diagrams in a browser, run batch ELK auto-layout or yEd GraphML round-trips, and edit node properties in bulk with Excel or WPS. All features run locally offline. The user interface is in Chinese.
 
 This project is maintained by an individual. Bug reports and focused contributions are welcome. The project's own code is available under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for viewer dependencies.
 
@@ -10,7 +10,8 @@ This project is maintained by an individual. Bug reports and focused contributio
 
 | Feature | Description | Where to start |
 | --- | --- | --- |
-| Diagram viewer & layered perspective | Expand nested sub-processes and CallActivities in-place or drill into isolated layers, browse the hierarchy outline, filter with hidden-layer hit indicators, group into swimlanes, navigate with mobile touch gestures, and export SVG, PNG, or PDF. | Open the [GitHub Pages live viewer](https://lxy34232.github.io/BPMN-Toolbox/) or launch the local [viewer](bpmn2graphml/viewer/index.html). |
+| Auto-layout (ELK) | Generate clean orthogonal layered layouts directly for pure-semantic BPMN (without BPMNDI coordinates) or existing diagrams, supporting pools, nested swimlanes, multi-level expanded subprocesses, boundary events, and message flows without yEd. | Use **自动布局 / 导出 BPMN** in the offline viewer, the CLI `layout` command, or the **自动布局** tab in the desktop app. |
+| Diagram viewer & layered perspective | Expand nested sub-processes and CallActivities in-place or drill into isolated layers, browse the hierarchy outline, filter with hidden-layer hit indicators, group into swimlanes, navigate with mobile touch gestures, and export SVG, PNG, PDF, or BPMN. | Open the [GitHub Pages live viewer](https://lxy34232.github.io/BPMN-Toolbox/) or launch the local [viewer](bpmn2graphml/viewer/index.html). |
 | Process merging and conversion | Merge BPMN files into GraphML, adjust the layout in yEd, then export one combined BPMN file or split the result by source file. | Use the **BPMN → GraphML** and **GraphML → BPMN** tabs in the desktop app. |
 | Bulk property editing | Group nodes by name across files, add, update, or remove properties in an XLSX or CSV file, and review the import report. | Open the **属性表** (Properties) tab in the desktop app. |
 
@@ -29,9 +30,9 @@ Under **筛选类别** (Filter by), select **负责人** (Owner) and click **校
 
 **Viewer only** — Keep the entire [viewer directory](bpmn2graphml/viewer/) together and open `index.html` in a browser. No server, Python, or Node.js is required.
 
-**Desktop app and CLI** — Both use the Python 3.10+ standard library. The desktop app also requires Tkinter.
+**Desktop app and CLI** — Core features use the Python 3.10+ standard library, and the desktop app requires Tkinter. The CLI/desktop **auto-layout** command additionally requires a local Node.js runtime (no `npm install` needed); without Node.js, you can still run auto-layout and export BPMN directly in the offline browser viewer.
 
-**On Windows**, extract the entire project and double-click `启动工具箱.bat` in the project root. The app opens on the **BPMN → GraphML** tab, where you can add files and export a merged diagram. Leave the console window open while using the app. It closes automatically when you exit the app.
+**On Windows**, extract the entire project and double-click `启动工具箱.bat` in the project root. The app opens on the **自动布局** (Auto-layout) tab, with additional tabs for yEd conversion and bulk property editing. Leave the console window open while using the app. It closes automatically when you exit the app.
 
 You can also launch the desktop app from the project root with this command.
 
@@ -50,9 +51,21 @@ python -m bpmn2graphml view
 python -m bpmn2graphml view work/A.bpmn
 ```
 
-The first command opens an empty viewer. The second loads a file directly. The viewer needs diagram coordinates (BPMNDI). If your file lacks them, use the conversion and layout steps below.
+The first command opens an empty viewer. The second loads a file directly. If a file has no diagram coordinates (BPMNDI), the viewer automatically runs the bundled ELK layout engine and lets you click **导出 BPMN** to save the laid-out file.
 
-### Convert and lay out diagrams
+### Auto-layout with ELK (CLI)
+
+Requires local Node.js (no `npm install` needed):
+
+```powershell
+python -m bpmn2graphml layout work/raw.bpmn -o work/laid_out.bpmn --view
+python -m bpmn2graphml layout work/A.bpmn work/B.bpmn --out-dir work/laid_out --direction right --subprocesses expanded
+python -m bpmn2graphml layout work/A.bpmn --in-place
+```
+
+`--in-place` creates a `<filename>.bpmn.bak` backup before overwriting the input file.
+
+### Convert and lay out diagrams (yEd workflow)
 
 Conversion focuses on flow nodes and sequence flows. Native pools, lanes, message flows, data objects, and annotations may be lost. Keep the original files. See the [user guide (Chinese)](docs/usage.md) for details.
 

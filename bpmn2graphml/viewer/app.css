@@ -124,17 +124,27 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   min-width: 0;
 }
 
-.toolbar-filter, .toolbar-lanes, .toolbar-actions {
+.toolbar-filter, .toolbar-lanes, .toolbar-layout, .toolbar-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
-.toolbar-filter > .btn, .toolbar-lanes > .btn { flex: none; }
+.toolbar-filter > .btn, .toolbar-lanes > .btn, .toolbar-layout > .btn { flex: none; }
 .toolbar-filter .field, .toolbar-lanes .field { white-space: nowrap; }
 .toolbar-filter select { min-width: 100px; max-width: min(200px, 45vw); }
 .toolbar-lanes select { min-width: 100px; max-width: min(190px, 45vw); }
+.layout-dir-select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel);
+}
 .toolbar-actions { margin-left: auto; }
 
 .example-select {
@@ -911,10 +921,10 @@ body { display: flex; flex-direction: column; overflow: hidden; }
     gap: 8px;
   }
   .toolbar.mobile-tools-open .toolbar-controls { display: flex; }
-  .toolbar-filter, .toolbar-lanes, .toolbar-actions { width: 100%; margin-left: 0; }
+  .toolbar-filter, .toolbar-lanes, .toolbar-layout, .toolbar-actions { width: 100%; margin-left: 0; }
   .toolbar-filter .field, .toolbar-lanes .field { flex: 1; }
   .toolbar-filter select, .toolbar-lanes select { flex: 1; max-width: none; }
-  .toolbar-actions .btn { flex: 1 1 auto; }
+  .toolbar-layout .btn, .toolbar-actions .btn { flex: 1 1 auto; }
 
   .chips {
     max-height: 18vh;

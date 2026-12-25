@@ -1,10 +1,11 @@
-"""tkinter 图形界面：两个转换方向各一个页签，另有“属性表”页签。"""
+"""tkinter 图形界面：ELK 自动布局、yEd 双向转换与属性表页签。"""
 from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .auto_layout import AutoLayoutError, layout_bpmn_file
 from .bpmn_reader import BpmnReadError
 from .graphml_reader import GraphmlReadError
 from .merger import MergeError
@@ -13,7 +14,7 @@ from .prop_table import PropTableError, export_table, import_report_path_for, im
 from .table_io import TableError
 from .viewer_launch import open_viewer
 
-_ERRORS = (BpmnReadError, GraphmlReadError, MergeError, PropTableError, TableError, OSError)
+_ERRORS = (AutoLayoutError, BpmnReadError, GraphmlReadError, MergeError, PropTableError, TableError, OSError)
 _BPMN_TYPES = [("BPMN 文件", "*.bpmn *.xml"), ("所有文件", "*.*")]
 _GRAPHML_TYPES = [("GraphML 文件", "*.graphml"), ("所有文件", "*.*")]
 _TABLE_SAVE_TYPES = [("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")]
@@ -64,6 +65,7 @@ class App(ttk.Frame):
         self.pack(fill="both", expand=True)
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True)
+        self._build_layout_tab()
         self._build_merge_tab()
         self._build_back_tab()
         self._build_props_tab()
@@ -72,6 +74,90 @@ class App(ttk.Frame):
         self.open_viewer_button = ttk.Button(bottom, text="打开可视化查看器",
                                              command=lambda: open_viewer())
         self.open_viewer_button.pack(side="right")
+
+    # —— 页签零：ELK 自动布局 ——
+    def _build_layout_tab(self) -> None:
+        tab = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(tab, text="自动布局")
+        ttk.Label(tab, text="BPMN 文件（支持无坐标纯语义 BPMN、多泳池泳道与多层展开子流程）：").pack(anchor="w")
+        body = ttk.Frame(tab)
+        body.pack(fill="x")
+        self.layout_files = tk.Listbox(body, height=6, selectmode="extended")
+        self.layout_files.pack(side="left", fill="both", expand=True)
+        buttons = ttk.Frame(body)
+        buttons.pack(side="left", fill="y", padx=(6, 0))
+        ttk.Button(buttons, text="添加…", command=self._add_layout_files).pack(fill="x", pady=1)
+        ttk.Button(buttons, text="移除", command=lambda: _remove_selected(self.layout_files)).pack(fill="x", pady=1)
+
+        opts = ttk.Frame(tab)
+        opts.pack(fill="x", pady=(8, 2))
+        ttk.Label(opts, text="布局方向：").pack(side="left")
+        self.layout_dir = tk.StringVar(value="RIGHT")
+        ttk.Radiobutton(opts, text="横向泳道 (RIGHT)", variable=self.layout_dir, value="RIGHT").pack(side="left", padx=(4, 12))
+        ttk.Radiobutton(opts, text="纵向泳道 (DOWN)", variable=self.layout_dir, value="DOWN").pack(side="left", padx=(0, 16))
+        ttk.Label(opts, text="子流程：").pack(side="left")
+        self.layout_sub_mode = tk.StringVar(value="expanded")
+        sub_combo = ttk.Combobox(opts, textvariable=self.layout_sub_mode, state="readonly", width=10,
+                                 values=("expanded", "preserve", "collapsed"))
+        sub_combo.pack(side="left", padx=(4, 0))
+
+        self.layout_in_place = tk.BooleanVar(value=False)
+        ttk.Checkbutton(tab, text="原地覆盖输入文件（覆盖前自动备份为 .bak）",
+                        variable=self.layout_in_place).pack(anchor="w", pady=(4, 0))
+        self.layout_out_dir = tk.StringVar()
+        _path_row(tab, "输出文件夹：", self.layout_out_dir, self._pick_layout_out_dir)
+
+        actions = ttk.Frame(tab)
+        actions.pack(fill="x", pady=4)
+        self.last_layout_output: Path | None = None
+        ttk.Button(actions, text="执行自动布局", command=self._run_layout).pack(side="right")
+        self.view_layout_button = ttk.Button(actions, text="在查看器中打开", command=self._view_layout_result)
+        self.view_layout_button.pack(side="right", padx=(0, 6))
+        self.layout_log = _log_box(tab)
+
+    def _add_layout_files(self) -> None:
+        _add_bpmn_files(self.layout_files)
+        if not self.layout_out_dir.get() and self.layout_files.size():
+            self.layout_out_dir.set(str(Path(self.layout_files.get(0)).parent / "laid_out"))
+
+    def _pick_layout_out_dir(self) -> None:
+        p = filedialog.askdirectory(title="选择自动布局输出文件夹")
+        if p:
+            self.layout_out_dir.set(p)
+
+    def _run_layout(self) -> None:
+        paths = [Path(p) for p in self.layout_files.get(0, "end")]
+        if not paths:
+            messagebox.showerror("错误", "请先添加 BPMN 文件")
+            return
+        in_place = self.layout_in_place.get()
+        out_dir = Path(self.layout_out_dir.get()) if (not in_place and self.layout_out_dir.get()) else None
+        reports = []
+        try:
+            for src in paths:
+                dst = (out_dir / src.name) if out_dir is not None else None
+                rep = layout_bpmn_file(
+                    src, dst,
+                    direction=self.layout_dir.get(),
+                    sub_process_mode=self.layout_sub_mode.get(),
+                    in_place=in_place,
+                )
+                reports.append(rep.to_text())
+                self.last_layout_output = rep.output_path
+        except _ERRORS as e:
+            messagebox.showerror("错误", str(e))
+            return
+        _show(self.layout_log, "\n\n".join(reports))
+
+    def _view_layout_result(self) -> None:
+        if self.last_layout_output is not None and self.last_layout_output.is_file():
+            open_viewer(self.last_layout_output)
+            return
+        if self.layout_files.size():
+            sel = self.layout_files.curselection()
+            open_viewer(Path(self.layout_files.get(sel[0] if sel else 0)))
+            return
+        messagebox.showerror("错误", "请先添加或布局 BPMN 文件")
 
     # —— 页签一：BPMN → GraphML ——
     def _build_merge_tab(self) -> None:

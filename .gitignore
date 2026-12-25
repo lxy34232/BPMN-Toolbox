@@ -16,6 +16,7 @@ node_modules/
 
 # 本地顾问配置来自私有角色库，不随开源代码分发
 /AGENTS.md
+/CLAUDE.md
 /agent-roles/
 
 # 本地工作区与历史输出目录

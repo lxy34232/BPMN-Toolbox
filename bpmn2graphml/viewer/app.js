@@ -4,9 +4,9 @@
 
   var P = window.B2GProps;
   var H = window.B2GHierarchy;
+  var L = window.B2GAutoLayout;
   var EXAMPLES = window.B2GExamples || [];
-  var NO_DI_MESSAGE = "该文件没有图形布局信息（BPMNDI），无法显示流程图；" +
-    "可先经 yEd 布局并用本工具转回 BPMN 后再查看。";
+  var NO_DI_MESSAGE = "该文件没有图形布局信息（BPMNDI），且自动布局未能生成有效图形。";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var PALETTE = [
     { stroke: "#d97706", fill: "#fef3c7" },
@@ -32,6 +32,7 @@
     printBtn: $("print-btn"), printDialog: $("print-dialog"), printClose: $("print-close"),
     printPaper: $("print-paper"), printOrientation: $("print-orientation"),
     printStatus: $("print-status"), printPreview: $("print-preview"), printConfirm: $("print-confirm"),
+    layoutDir: $("layout-dir"), autoLayoutBtn: $("auto-layout-btn"), exportBpmnBtn: $("export-bpmn-btn"),
     exportSvgBtn: $("export-svg-btn"), exportPngBtn: $("export-png-btn"), exportStatus: $("export-status"),
     canvas: $("canvas"), scrollX: $("scroll-x"), scrollY: $("scroll-y"),
     scrollXSize: $("scroll-x-size"), scrollYSize: $("scroll-y-size"),
@@ -114,6 +115,7 @@
   var printName = "";
   var exportSeq = 0;
   var exporting = false;
+  var layouting = false;
   var highlightedVisuals = [];
   var highlightGradients = [];
   var scrollFrame = 0;
@@ -171,6 +173,9 @@
     ui.clearBtn.disabled = !on;
     ui.fitBtn.disabled = !on;
     ui.printBtn.disabled = !on;
+    if (ui.layoutDir) ui.layoutDir.disabled = !on || layouting;
+    if (ui.autoLayoutBtn) ui.autoLayoutBtn.disabled = !on || layouting || !L;
+    if (ui.exportBpmnBtn) ui.exportBpmnBtn.disabled = !on || exporting || layouting;
     ui.exportSvgBtn.disabled = !on || exporting;
     ui.exportPngBtn.disabled = !on || exporting;
     ui.laneAttr.disabled = !on;
@@ -229,6 +234,25 @@
     return importQueue;
   }
 
+  function currentLayoutDirection() {
+    return ui.layoutDir && ui.layoutDir.value === "DOWN" ? "DOWN" : "RIGHT";
+  }
+
+  function loadParsedDocument(token, name, xmlText, doc, statusHint) {
+    state.sourceName = name;
+    state.sourceXML = xmlText;
+    state.allNodes = P.extractNodes(doc);
+    state.allNodesById = {};
+    state.allNodes.forEach(function (n) { state.allNodesById[n.id] = n; });
+    state.hierarchy = H ? H.analyzeHierarchy(doc) : null;
+    state.focusId = null;
+    state.expandedIds = new Set(H && state.hierarchy ? H.defaultExpandedIds(state.hierarchy) : []);
+
+    return renderPerspective({ fitViewport: true, token: token }).then(function () {
+      if (token === loadSeq && statusHint) showExportStatus(statusHint);
+    });
+  }
+
   function openText(name, text, exampleId) {
     var token = ++loadSeq;
     resetAllState();
@@ -242,19 +266,88 @@
       return clearCanvas(token);
     }
     if (!P.hasDiagram(doc)) {
-      showMessage("「" + name + "」：" + NO_DI_MESSAGE, true);
-      return clearCanvas(token);
+      if (!L) {
+        showMessage("「" + name + "」：" + NO_DI_MESSAGE, true);
+        return clearCanvas(token);
+      }
+      layouting = true;
+      showMessage("「" + name + "」未包含图形坐标，正在使用 ELK 自动布局…", false);
+      return L.layoutBpmnXml(text, {
+        direction: currentLayoutDirection(),
+        subProcessMode: "expanded"
+      }).then(function (res) {
+        if (token !== loadSeq) return;
+        layouting = false;
+        var laidDoc = new DOMParser().parseFromString(res.xml, "application/xml");
+        if (!P.hasDiagram(laidDoc)) {
+          showMessage("「" + name + "」：" + NO_DI_MESSAGE, true);
+          return clearCanvas(token);
+        }
+        return loadParsedDocument(
+          token, name, res.xml, laidDoc,
+          "已自动完成 ELK 布局（含泳道与展开子流程），可点击「导出 BPMN」保存带坐标的文件。"
+        );
+      }).catch(function (err) {
+        if (token !== loadSeq) return;
+        layouting = false;
+        showMessage("「" + name + "」自动布局失败：" + (err && err.message ? err.message : err), true);
+        return clearCanvas(token);
+      });
     }
-    state.sourceName = name;
-    state.sourceXML = text;
-    state.allNodes = P.extractNodes(doc);
-    state.allNodesById = {};
-    state.allNodes.forEach(function (n) { state.allNodesById[n.id] = n; });
-    state.hierarchy = H ? H.analyzeHierarchy(doc) : null;
-    state.focusId = null;
-    state.expandedIds = new Set(H && state.hierarchy ? H.defaultExpandedIds(state.hierarchy) : []);
+    return loadParsedDocument(token, name, text, doc);
+  }
 
-    return renderPerspective({ fitViewport: true, token: token });
+  function runAutoLayout(directionOverride) {
+    if (!state.loaded || !state.sourceXML || !L || layouting) return Promise.resolve();
+    var token = ++loadSeq;
+    var dir = directionOverride || currentLayoutDirection();
+    var prevAttr = state.attr;
+    var prevSelected = state.selected.slice();
+    layouting = true;
+    setControlsEnabled(state.loaded);
+    showExportStatus("正在使用 ELK 重新计算布局…");
+
+    return L.layoutBpmnXml(state.sourceXML, {
+      direction: dir,
+      subProcessMode: "expanded"
+    }).then(function (res) {
+      if (token !== loadSeq) return;
+      layouting = false;
+      var laidDoc = new DOMParser().parseFromString(res.xml, "application/xml");
+      state.sourceXML = res.xml;
+      state.allNodes = P.extractNodes(laidDoc);
+      state.allNodesById = {};
+      state.allNodes.forEach(function (n) { state.allNodesById[n.id] = n; });
+      state.hierarchy = H ? H.analyzeHierarchy(laidDoc) : null;
+      state.focusId = null;
+      state.expandedIds = new Set(H && state.hierarchy ? H.defaultExpandedIds(state.hierarchy) : []);
+      state.attr = prevAttr;
+      state.selected = prevSelected;
+      return renderPerspective({
+        fitViewport: true,
+        preserveFilter: true,
+        preserveLane: false,
+        token: token
+      }).then(function () {
+        if (token === loadSeq) {
+          showExportStatus("已完成 ELK 自动布局（" + (dir === "DOWN" ? "纵向" : "横向") + "），可点击「导出 BPMN」保存。");
+        }
+      });
+    }).catch(function (err) {
+      if (token !== loadSeq) return;
+      layouting = false;
+      setControlsEnabled(state.loaded);
+      showExportStatus("自动布局失败：" + (err && err.message ? err.message : err), true);
+    });
+  }
+
+  function exportBpmnFile() {
+    if (!state.loaded || !state.sourceXML) return;
+    var base = ui.fileName.textContent.replace(/\.(bpmn|xml)$/i, "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "BPMN";
+    var blob = new Blob([state.sourceXML], { type: "application/xml;charset=utf-8" });
+    downloadBlob(blob, base + ".bpmn");
+    showExportStatus("已导出 " + base + ".bpmn（包含完整语义、扩展属性与 BPMNDI 坐标）。");
   }
 
   function loadExample(exampleId) {
@@ -1654,6 +1747,8 @@
     });
   }
 
+  if (ui.autoLayoutBtn) ui.autoLayoutBtn.addEventListener("click", function () { runAutoLayout(); });
+  if (ui.exportBpmnBtn) ui.exportBpmnBtn.addEventListener("click", exportBpmnFile);
   ui.exportSvgBtn.addEventListener("click", function () { exportDiagram("svg"); });
   ui.exportPngBtn.addEventListener("click", function () { exportDiagram("png"); });
 
@@ -1772,6 +1867,8 @@
     state: state,
     openText: openText,
     loadExample: loadExample,
+    autoLayout: runAutoLayout,
+    exportBpmn: exportBpmnFile,
     toggleExpand: toggleExpand,
     enterFocus: enterFocus,
     expandAll: expandAll,

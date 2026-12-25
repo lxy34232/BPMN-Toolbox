@@ -30,6 +30,7 @@ package-lock.json        锁定 Node.js 测试依赖
 
 | 功能 | 调用路径与职责 |
 | --- | --- |
+| 自动布局（ELK） | [auto_layout.py](../bpmn2graphml/auto_layout.py) 解析与写回 BPMN XML，经 [_elk_runner.js](../bpmn2graphml/_elk_runner.js) 调用随包分发的 `viewer/vendor/elkjs/elk.bundled.js` 与 [viewer/auto_layout.js](../bpmn2graphml/viewer/auto_layout.js) 计算泳道、多层子流程与正交连线坐标。 |
 | 离线查看 | [viewer_launch.py](../bpmn2graphml/viewer_launch.py) 打开静态首页，或生成带预加载内容的临时页面。 |
 | BPMN → GraphML | [pipeline.py](../bpmn2graphml/pipeline.py) 调用 `bpmn_reader` 读取 XML，`merger` 合并节点和连线，`graphml_writer` 写图并由管线输出合并报告。 |
 | GraphML → BPMN | `graphml_reader` 恢复来源、几何信息和编辑结果，`bpmn_writer` 输出合并图或拆分文件。 |
@@ -57,7 +58,7 @@ GraphML 中的 `bpmn_id`、`bpmn_origins`、`bpmn_endpoints` 和 `bpmn_sources` 
 
 ### 查看器资源
 
-[viewer/index.html](../bpmn2graphml/viewer/index.html) 以相对路径加载资源。`app.js` 负责文件/示例加载、画布交互、触摸导航和图形导出，`app.css` 负责界面与移动端响应式样式。`properties.js` 提取属性并建立筛选索引，`hierarchy.js` 分析多层子流程/调用活动并构建原位展开与聚焦透视视图，`examples.js` 内置离线分层示例（由 `tools/create_hierarchical_examples.py` 生成），`swimlanes.js` 计算泳道和连线路径，`print.js` 生成打印预览。新增资源时请同时核对 HTML 引用和 `pyproject.toml` 中的打包范围。
+[viewer/index.html](../bpmn2graphml/viewer/index.html) 以相对路径加载资源。`app.js` 负责文件/示例加载、自动布局触发、画布交互、触摸导航和图形/BPMN 导出，`app.css` 负责界面与移动端响应式样式。`auto_layout.js` 基于随包分发的 `vendor/elkjs/elk.bundled.js` 实现多泳池/泳道与多层子流程自动布局，`properties.js` 提取属性并建立筛选索引，`hierarchy.js` 分析多层子流程/调用活动并构建原位展开与聚焦透视视图，`examples.js` 内置离线分层示例（由 `tools/create_hierarchical_examples.py` 生成），`swimlanes.js` 计算泳道和连线路径，`print.js` 生成打印预览。新增资源时请同时核对 HTML 引用和 `pyproject.toml` 中的打包范围。
 
 ## 运行测试
 
