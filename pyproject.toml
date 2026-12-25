@@ -5,10 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bpmn2graphml"
 version = "0.1.0"
-description = "BPMN 离线查看器、yEd GraphML 双向转换与节点属性批量编辑"
+description = "BPMN 离线查看器、ELK 自动布局、yEd GraphML 双向转换与节点属性批量编辑"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "bpmn2graphml/viewer/vendor/bpmn-js/LICENSE"]
+license-files = [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "bpmn2graphml/viewer/vendor/bpmn-js/LICENSE",
+    "bpmn2graphml/viewer/vendor/elkjs/LICENSE",
+]
 requires-python = ">=3.10"
 dependencies = []
 
@@ -26,7 +31,7 @@ bpmn2graphml = "bpmn2graphml.cli:main"
 packages = ["bpmn2graphml"]
 
 [tool.setuptools.package-data]
-bpmn2graphml = ["viewer/*", "viewer/vendor/**/*"]
+bpmn2graphml = ["_elk_runner.js", "viewer/*", "viewer/vendor/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

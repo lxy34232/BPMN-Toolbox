@@ -228,14 +228,34 @@
     var ids = [];
     function rec(el) {
       elementChildren(el).forEach(function (child) {
-        if (isFlowNode(child)) {
+        if (isBpmn(child)) {
           var id = child.getAttribute("id");
-          if (id) ids.push(id);
-          if (child.localName === "subProcess") rec(child);
+          if (id && (isFlowNode(child) || child.localName === "lane" ||
+              child.localName === "textAnnotation" || child.localName === "dataObjectReference" ||
+              child.localName === "dataStoreReference")) {
+            ids.push(id);
+          }
+          if (child.localName === "subProcess" || child.localName === "laneSet" ||
+              child.localName === "childLaneSet" || child.localName === "lane") {
+            rec(child);
+          }
         }
       });
     }
     rec(containerEl);
+    return ids;
+  }
+
+  function collectAllDescendantEdgeIds(containerEl) {
+    var ids = [];
+    walk(containerEl, function (el) {
+      if (el === containerEl || !isBpmn(el)) return;
+      var id = el.getAttribute("id");
+      if (id && (el.localName === "sequenceFlow" || el.localName === "association" ||
+          el.localName === "dataInputAssociation" || el.localName === "dataOutputAssociation")) {
+        ids.push(id);
+      }
+    });
     return ids;
   }
 
@@ -625,12 +645,39 @@
     });
   }
 
-  /* -------------------- 几何展开 / 折叠（平面坐标推让） -------------------- */
+  /* -------------------- 几何展开 / 折叠（平面坐标推让，自适应横向/纵向流向） -------------------- */
 
-  function resizeNodeInPlane(model, targetId, newWidth, newHeight, excludeIds) {
+  function detectVerticalOrientation(model) {
+    // 1. 泳池/泳道显式声明了 isHorizontal="false" 时为纵向布局
+    var frameHoriz = null;
+    for (var i = 0; i < model.shapes.length; i++) {
+      var s = model.shapes[i];
+      if (s.isFrame && s.shapeEl) {
+        var attr = s.shapeEl.getAttribute("isHorizontal");
+        if (attr === "false") return true;
+        if (attr === "true") frameHoriz = true;
+      }
+    }
+    if (frameHoriz) return false;
+
+    // 2. 否则统计所有顺序流起止点在 X / Y 方向的总跨度，判断主轴方向
+    var sumDx = 0;
+    var sumDy = 0;
+    model.edges.forEach(function (e) {
+      if (!e.waypoints || e.waypoints.length < 2) return;
+      var a = e.waypoints[0];
+      var b = e.waypoints[e.waypoints.length - 1];
+      sumDx += Math.abs(b.x - a.x);
+      sumDy += Math.abs(b.y - a.y);
+    });
+    return sumDy > sumDx * 1.15;
+  }
+
+  function resizeNodeInPlane(model, targetId, newWidth, newHeight, excludeIds, isVertical) {
     var targetShape = model.shapes.find(function (s) { return s.bpmnElement === targetId; });
     if (!targetShape) return null;
 
+    var vertical = Boolean(isVertical);
     var orig = {
       x: targetShape.bounds.x,
       y: targetShape.bounds.y,
@@ -639,16 +686,14 @@
     };
     var dw = newWidth - orig.width;
     var dh = newHeight - orig.height;
-    var newBox = {
-      x: orig.x,
-      y: orig.y - dh / 2,
-      width: newWidth,
-      height: newHeight
-    };
+    // 横向布局锚定左边缘、保持垂直中线对齐；纵向布局锚定上边缘、保持水平中线对齐！
+    var newBox = vertical
+      ? { x: orig.x - dw / 2, y: orig.y, width: newWidth, height: newHeight }
+      : { x: orig.x, y: orig.y - dh / 2, width: newWidth, height: newHeight };
     var origRight = orig.x + orig.width;
     var origBottom = orig.y + orig.height;
     var shifts = {};
-    shifts[targetId] = { dx: 0, dy: -dh / 2 };
+    shifts[targetId] = vertical ? { dx: -dw / 2, dy: 0 } : { dx: 0, dy: -dh / 2 };
 
     targetShape.bounds = newBox;
 
@@ -657,10 +702,38 @@
       if (excludeIds && excludeIds.has(s.bpmnElement)) return;
 
       if (s.isFrame && boxContains(s.bounds, orig)) {
-        s.bounds.width += dw;
-        s.bounds.y -= dh / 2;
-        s.bounds.height += dh;
+        if (vertical) {
+          s.bounds.height += dh;
+          s.bounds.x -= dw / 2;
+          s.bounds.width = Math.max(newWidth + 36, s.bounds.width + dw);
+        } else {
+          s.bounds.width += dw;
+          s.bounds.y -= dh / 2;
+          s.bounds.height = Math.max(newHeight + 36, s.bounds.height + dh);
+        }
         shifts[s.bpmnElement] = { dx: 0, dy: 0 };
+        return;
+      }
+
+      if (!vertical && s.isFrame && s.bounds.x <= orig.x + 4 && s.bounds.x + s.bounds.width >= origRight - 4) {
+        // 同一泳池内的兄弟水平泳道：同步调整宽度并在上下方向推让，保持泳道右边界齐平
+        var laneDy = 0;
+        if (s.bounds.y + s.bounds.height <= orig.y + 4) laneDy = -dh / 2;
+        else if (s.bounds.y >= origBottom - 4) laneDy = dh / 2;
+        s.bounds.width += dw;
+        s.bounds.y += laneDy;
+        shifts[s.bpmnElement] = { dx: 0, dy: laneDy };
+        return;
+      }
+
+      if (vertical && s.isFrame && s.bounds.y <= orig.y + 4 && s.bounds.y + s.bounds.height >= origBottom - 4) {
+        // 同一泳池内的兄弟纵向泳道：同步调整高度并在左右方向推让，保持泳道底边界齐平
+        var laneDx = 0;
+        if (s.bounds.x + s.bounds.width <= orig.x + 4) laneDx = -dw / 2;
+        else if (s.bounds.x >= origRight - 4) laneDx = dw / 2;
+        s.bounds.height += dh;
+        s.bounds.x += laneDx;
+        shifts[s.bpmnElement] = { dx: laneDx, dy: 0 };
         return;
       }
 
@@ -679,9 +752,15 @@
 
       var dx = 0;
       var dy = 0;
-      if (s.bounds.x >= origRight - 4) dx = dw;
-      if (s.bounds.y + s.bounds.height <= orig.y + 4) dy = -dh / 2;
-      else if (s.bounds.y >= origBottom - 4) dy = dh / 2;
+      if (vertical) {
+        if (s.bounds.y >= origBottom - 4) dy = dh;
+        if (s.bounds.x + s.bounds.width <= orig.x + 4) dx = -dw / 2;
+        else if (s.bounds.x >= origRight - 4) dx = dw / 2;
+      } else {
+        if (s.bounds.x >= origRight - 4) dx = dw;
+        if (s.bounds.y + s.bounds.height <= orig.y + 4) dy = -dh / 2;
+        else if (s.bounds.y >= origBottom - 4) dy = dh / 2;
+      }
 
       s.bounds.x += dx;
       s.bounds.y += dy;
@@ -692,11 +771,79 @@
     function shiftCoord(pt) {
       var x = pt.x;
       var y = pt.y;
-      if (x >= origRight - 4) x += dw;
-      else if (x > orig.x + 4 && orig.width > 0) x = newBox.x + ((x - orig.x) / orig.width) * newBox.width;
-      if (y <= orig.y + 4) y -= dh / 2;
-      else if (y >= origBottom - 4) y += dh / 2;
+      if (vertical) {
+        if (y >= origBottom - 4) y += dh;
+        else if (y > orig.y + 4 && orig.height > 0) y = newBox.y + ((y - orig.y) / orig.height) * newBox.height;
+        if (x <= orig.x + 4) x -= dw / 2;
+        else if (x >= origRight - 4) x += dw / 2;
+      } else {
+        if (x >= origRight - 4) x += dw;
+        else if (x > orig.x + 4 && orig.width > 0) x = newBox.x + ((x - orig.x) / orig.width) * newBox.width;
+        if (y <= orig.y + 4) y -= dh / 2;
+        else if (y >= origBottom - 4) y += dh / 2;
+      }
       return { x: x, y: y };
+    }
+
+    function polylineMidpoint(pts) {
+      var total = 0;
+      for (var i = 1; i < pts.length; i++) {
+        total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      }
+      if (total <= 0) return pts[0];
+      var half = total / 2;
+      var acc = 0;
+      for (var j = 1; j < pts.length; j++) {
+        var len = Math.hypot(pts[j].x - pts[j - 1].x, pts[j].y - pts[j - 1].y);
+        if (acc + len >= half && len > 0) {
+          var t = (half - acc) / len;
+          return {
+            x: pts[j - 1].x + (pts[j].x - pts[j - 1].x) * t,
+            y: pts[j - 1].y + (pts[j].y - pts[j - 1].y) * t
+          };
+        }
+        acc += len;
+      }
+      return pts[pts.length - 1];
+    }
+
+    function relocateEdgeLabel(labelBounds, origPts, newPts) {
+      if (!labelBounds || origPts.length < 2 || newPts.length < 2) return;
+      var lcx = labelBounds.x + labelBounds.width / 2;
+      var lcy = labelBounds.y + labelBounds.height / 2;
+      // 定位标签原本最近的折线段与相对比例 t，按相同比例映射到新折线的对应段（或新折线中点）
+      var bestIdx = 0;
+      var bestT = 0.5;
+      var bestDist = Infinity;
+      var bestPx = origPts[0].x;
+      var bestPy = origPts[0].y;
+      for (var i = 1; i < origPts.length; i++) {
+        var a = origPts[i - 1], b = origPts[i];
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var len2 = dx * dx + dy * dy;
+        var t = len2 > 0 ? Math.max(0, Math.min(1, ((lcx - a.x) * dx + (lcy - a.y) * dy) / len2)) : 0.5;
+        var px = a.x + dx * t;
+        var py = a.y + dy * t;
+        var d = Math.hypot(lcx - px, lcy - py);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i - 1;
+          bestT = t;
+          bestPx = px;
+          bestPy = py;
+        }
+      }
+      var offX = lcx - bestPx;
+      var offY = lcy - bestPy;
+      var anchor;
+      if (origPts.length === newPts.length && bestIdx + 1 < newPts.length) {
+        var na = newPts[bestIdx], nb = newPts[bestIdx + 1];
+        anchor = { x: na.x + (nb.x - na.x) * bestT, y: na.y + (nb.y - na.y) * bestT };
+      } else {
+        anchor = polylineMidpoint(newPts);
+      }
+      labelBounds.x = anchor.x + offX - labelBounds.width / 2;
+      labelBounds.y = anchor.y + offY - labelBounds.height / 2;
     }
 
     model.edges.forEach(function (e) {
@@ -730,10 +877,7 @@
       e.waypoints = orthogonalizeEdge(origPts, nextPts, startSide, endSide);
 
       if (e.labelBounds) {
-        var origMid = origPts[Math.floor(origPts.length / 2)];
-        var newMid = e.waypoints[Math.floor(e.waypoints.length / 2)];
-        e.labelBounds.x += newMid.x - origMid.x;
-        e.labelBounds.y += newMid.y - origMid.y;
+        relocateEdgeLabel(e.labelBounds, origPts, e.waypoints);
       }
     });
 
@@ -965,13 +1109,17 @@
       var childSubIds = hierarchy.childrenByContainer[containerId] || [];
       if (!childSubIds.length) return;
 
-      // 按当前坐标从左到右、从上到下排序，确保多个同级展开按确定顺序推让空间
+      var isVertical = detectVerticalOrientation(planeModel);
+
+      // 按当前主轴坐标排序（横向先 X 后 Y，纵向先 Y 后 X），确保多个同级展开按确定顺序推让空间
       var shapeById = {};
       planeModel.shapes.forEach(function (s) { shapeById[s.bpmnElement] = s; });
       var orderedSubs = childSubIds.slice().sort(function (a, b) {
         var sa = shapeById[a], sb = shapeById[b];
         if (!sa || !sb) return 0;
-        return sa.bounds.x - sb.bounds.x || sa.bounds.y - sb.bounds.y;
+        return isVertical
+          ? (sa.bounds.y - sb.bounds.y || sa.bounds.x - sb.bounds.x)
+          : (sa.bounds.x - sb.bounds.x || sa.bounds.y - sb.bounds.y);
       });
 
       orderedSubs.forEach(function (subId) {
@@ -981,18 +1129,58 @@
 
         // 情况 A：原本就是内联展开（inline）的 subProcess
         if (meta.sourceKind === "inline") {
+          var inlineSem = idx.semanticById[subId];
+          if (!inlineSem) return;
+          var descNodeIds = new Set(collectAllDescendantSemanticIds(inlineSem));
+          var descEdgeIds = new Set(collectAllDescendantEdgeIds(inlineSem));
+
           if (shouldExpand) {
-            // 保持展开，继续处理其内部的深层子流程
-            processContainerPlane(subId, planeEl, planeModel);
+            // 若内部含更深层子流程，先将内部元素隔离出来独立递归展开/收起，再同步重算外框尺寸并推让外层兄弟节点，
+            // 彻底避免深层收起时把外层兄弟节点拉进本子流程框内！
+            if ((hierarchy.childrenByContainer[subId] || []).length === 0) return;
+            var isolatedShapes = [];
+            var isolatedEdges = [];
+            planeModel.shapes = planeModel.shapes.filter(function (s) {
+              if (descNodeIds.has(s.bpmnElement)) { isolatedShapes.push(s); return false; }
+              return true;
+            });
+            planeModel.edges = planeModel.edges.filter(function (e) {
+              if (descEdgeIds.has(e.bpmnElement)) { isolatedEdges.push(e); return false; }
+              return true;
+            });
+
+            var isolatedModel = { shapes: isolatedShapes, edges: isolatedEdges };
+            processContainerPlane(subId, planeEl, isolatedModel);
+
+            var inlineHost = planeModel.shapes.find(function (s) { return s.bpmnElement === subId; });
+            if (inlineHost) {
+              var innerTight = computePlaneTightBounds(isolatedModel.shapes, isolatedModel.edges);
+              var innerW = Math.max(120, innerTight.maxX - innerTight.minX);
+              var innerH = Math.max(60, innerTight.maxY - innerTight.minY);
+              var nextW = Math.max(COLLAPSED_SIZE.width, innerW + EXPAND_PADDING.left + EXPAND_PADDING.right);
+              var nextH = Math.max(COLLAPSED_SIZE.height, innerH + EXPAND_PADDING.top + EXPAND_PADDING.bottom);
+              var resizedInline = resizeNodeInPlane(planeModel, subId, nextW, nextH, null, isVertical);
+              if (resizedInline) {
+                var shiftX = resizedInline.newBox.x + EXPAND_PADDING.left - innerTight.minX;
+                var shiftY = resizedInline.newBox.y + EXPAND_PADDING.top - innerTight.minY;
+                isolatedModel.shapes.forEach(function (s) {
+                  s.bounds.x += shiftX;
+                  s.bounds.y += shiftY;
+                  if (s.labelBounds) { s.labelBounds.x += shiftX; s.labelBounds.y += shiftY; }
+                });
+                isolatedModel.edges.forEach(function (e) {
+                  e.waypoints.forEach(function (pt) { pt.x += shiftX; pt.y += shiftY; });
+                  if (e.labelBounds) { e.labelBounds.x += shiftX; e.labelBounds.y += shiftY; }
+                });
+              }
+              var inlineHostIdx = planeModel.shapes.indexOf(inlineHost);
+              Array.prototype.splice.apply(planeModel.shapes, [inlineHostIdx + 1, 0].concat(isolatedModel.shapes));
+            } else {
+              planeModel.shapes = planeModel.shapes.concat(isolatedModel.shapes);
+            }
+            planeModel.edges = planeModel.edges.concat(isolatedModel.edges);
           } else {
             // 用户主动收起了原本内联展开的子流程：剥离内部图形到独立 BPMNDiagram，并收缩外框
-            var inlineSem = idx.semanticById[subId];
-            if (!inlineSem) return;
-            var descNodeIds = new Set(collectAllDescendantSemanticIds(inlineSem));
-            var descEdgeIds = new Set();
-            walk(inlineSem, function (el) {
-              if (isBpmn(el, "sequenceFlow") && el.getAttribute("id")) descEdgeIds.add(el.getAttribute("id"));
-            });
             var extractedShapes = [];
             var extractedEdges = [];
             planeModel.shapes = planeModel.shapes.filter(function (s) {
@@ -1017,7 +1205,7 @@
             if (hostShape) {
               hostShape.shapeEl.setAttribute("isExpanded", "false");
               hostShape.isExpanded = false;
-              resizeNodeInPlane(planeModel, subId, COLLAPSED_SIZE.width, COLLAPSED_SIZE.height);
+              resizeNodeInPlane(planeModel, subId, COLLAPSED_SIZE.width, COLLAPSED_SIZE.height, null, isVertical);
             }
           }
           return;
@@ -1074,7 +1262,7 @@
         var targetW = Math.max(host.bounds.width, innerW + EXPAND_PADDING.left + EXPAND_PADDING.right);
         var targetH = Math.max(host.bounds.height, innerH + EXPAND_PADDING.top + EXPAND_PADDING.bottom);
 
-        var resized = resizeNodeInPlane(planeModel, subId, targetW, targetH);
+        var resized = resizeNodeInPlane(planeModel, subId, targetW, targetH, null, isVertical);
         if (!resized) return;
 
         host.shapeEl.setAttribute("isExpanded", "true");

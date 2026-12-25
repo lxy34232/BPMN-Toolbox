@@ -13,7 +13,10 @@ def check_wheel(directory: Path) -> None:
         metadata = next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
         info = metadata.rsplit("/", 1)[0]
         expected = {f"{info}/licenses/{name}": root / name for name in (
-            "LICENSE", "THIRD_PARTY_NOTICES.md", "bpmn2graphml/viewer/vendor/bpmn-js/LICENSE")}
+            "LICENSE", "THIRD_PARTY_NOTICES.md",
+            "bpmn2graphml/viewer/vendor/bpmn-js/LICENSE",
+            "bpmn2graphml/viewer/vendor/elkjs/LICENSE")}
+        expected["bpmn2graphml/_elk_runner.js"] = root / "bpmn2graphml/_elk_runner.js"
         viewer = root / "bpmn2graphml/viewer"
         for file in viewer.rglob("*"):
             if file.is_file() and not file.name.startswith("."):

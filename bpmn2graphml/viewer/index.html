@@ -36,6 +36,14 @@
           </label>
           <button id="lane-reset" class="btn" type="button" disabled>恢复原布局</button>
         </div>
+        <div class="toolbar-layout" role="group" aria-label="自动布局与导出">
+          <select id="layout-dir" class="layout-dir-select" aria-label="自动布局方向" title="选择自动布局方向" disabled>
+            <option value="RIGHT">横向布局</option>
+            <option value="DOWN">纵向布局</option>
+          </select>
+          <button id="auto-layout-btn" class="btn accent" type="button" disabled title="使用 ELK 引擎重新计算泳道、多层展开子流程与正交连线布局">自动布局</button>
+          <button id="export-bpmn-btn" class="btn" type="button" disabled title="下载当前带完整 BPMNDI 坐标的 BPMN 2.0 文件">导出 BPMN</button>
+        </div>
         <div class="toolbar-actions" role="group" aria-label="视图和导出">
           <button id="theme-btn" class="btn" type="button" aria-pressed="false" title="切换到深色模式">深色模式</button>
           <button id="fit-btn" class="btn" type="button" disabled>适应窗口</button>
@@ -85,7 +93,7 @@
     </div>
     <div class="scroll-corner" aria-hidden="true"></div>
     <div id="message" class="message">
-      <p id="message-text" class="message-text">打开或拖入一个 BPMN 文件，或体验下方分层透视示例</p>
+      <p id="message-text" class="message-text">打开或拖入 BPMN 文件（支持无坐标的纯语义 BPMN 自动布局），或体验下方分层透视示例</p>
       <div id="message-examples" class="message-examples"></div>
     </div>
     <aside id="card" class="card" hidden></aside>
@@ -117,8 +125,10 @@
     </div>
   </dialog>
   <script src="vendor/bpmn-js/bpmn-navigated-viewer.production.min.js"></script>
+  <script src="vendor/elkjs/elk.bundled.js"></script>
   <script src="properties.js"></script>
   <script src="hierarchy.js"></script>
+  <script src="auto_layout.js"></script>
   <script src="examples.js"></script>
   <script src="print.js"></script>
   <script src="swimlanes.js"></script>
