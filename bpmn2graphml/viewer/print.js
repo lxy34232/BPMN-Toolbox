@@ -9,7 +9,9 @@
   var PRINT_STYLE =
     ".djs-element.b2g-hl .djs-visual > :first-child {" +
     "stroke:#d97706!important;stroke-width:3px!important;fill:#fef3c7!important}" +
-    ".djs-element.b2g-dim {opacity:.22}";
+    ".djs-element.b2g-dim {opacity:.22}" +
+    ".djs-element.b2g-expanded-sub .djs-visual > :first-child {fill:#f8fafc!important;stroke:#0284c7!important}" +
+    ".djs-element.b2g-expanded-sub.b2g-depth-2 .djs-visual > :first-child {fill:#f0fdfa!important;stroke:#0f766e!important}";
 
   function escapeHTML(text) {
     return String(text).replace(/[&<>"']/g, function (ch) {
@@ -44,15 +46,17 @@
         svg.localName !== "svg" || svg.namespaceURI !== SVG_NS) {
       throw new Error("无法生成流程图的 SVG 图像。");
     }
-    // 界面选中态不属于流程内容，导出时去掉，仅保留分类筛选效果。
+    // 界面选中态不属于流程内容，导出时去掉，仅保留分类筛选与展开层级效果。
+    var TRANSIENT = { "b2g-edge-selected": 1, "b2g-node-selected": 1, "b2g-just-expanded": 1 };
     Array.from(svg.getElementsByTagName("g")).forEach(function (element) {
       var classes = (element.getAttribute("class") || "").split(/\s+/);
       if (classes.indexOf("b2g-lane-controls") >= 0 && element.parentNode) {
         element.parentNode.removeChild(element);
         return;
       }
-      if (classes.indexOf("b2g-edge-selected") >= 0) {
-        element.setAttribute("class", classes.filter(function (name) { return name !== "b2g-edge-selected"; }).join(" "));
+      var filtered = classes.filter(function (name) { return name && !TRANSIENT[name]; });
+      if (filtered.length !== classes.filter(Boolean).length) {
+        element.setAttribute("class", filtered.join(" "));
       }
     });
     var box = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);

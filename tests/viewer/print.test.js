@@ -51,11 +51,13 @@ test("rejects non-SVG and empty diagrams before generating a print page", () => 
   }
 });
 
-test("excludes the temporary connection selection while retaining filter markers", () => {
+test("excludes the temporary connection and node selection while retaining filter markers", () => {
   const image = P.prepareSVG('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">' +
     '<g class="djs-element djs-connection b2g-dim b2g-edge-selected"><path d="M0 0 H200"/></g>' +
-    '<g class="djs-element b2g-hl b2g-edge-selected"><text>连线文字</text></g></svg>');
+    '<g class="djs-element b2g-hl b2g-edge-selected b2g-node-selected b2g-just-expanded"><text>连线文字</text></g></svg>');
   assert.ok(!image.svg.includes("b2g-edge-selected"));
+  assert.ok(!image.svg.includes("b2g-node-selected"));
+  assert.ok(!image.svg.includes("b2g-just-expanded"));
   const doc = new DOMParser().parseFromString(image.svg, "image/svg+xml");
   assert.match(doc.getElementsByTagName("g")[0].getAttribute("class"), /b2g-dim/);
   assert.match(doc.getElementsByTagName("g")[1].getAttribute("class"), /b2g-hl/);
