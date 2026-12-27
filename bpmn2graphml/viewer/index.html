@@ -19,23 +19,38 @@
         <span id="file-name" class="file-name">未打开文件</span>
       </div>
       <div class="toolbar-filter" role="group" aria-label="筛选条件">
-        <label class="field">筛选类别
-          <select id="attr-select" disabled></select>
+        <label class="field">筛选
+          <select id="attr-select" aria-label="筛选类别" disabled></select>
         </label>
-        <button id="clear-btn" class="btn" type="button" disabled>清除筛选</button>
+        <button id="clear-btn" class="btn btn-icon" type="button" title="清除筛选" aria-label="清除筛选" disabled>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h12l-4.5 5v4l-3 1.5V8L2 3z"/><path d="M10.5 10.5l3.5 3.5M14 10.5l-3.5 3.5"/></svg>
+        </button>
+        <button id="chips-toggle" class="btn" type="button" aria-expanded="false" aria-controls="chips" title="展开或收起筛选取值标签" disabled>标签 ▾</button>
       </div>
       <div class="toolbar-lanes" role="group" aria-label="泳道视图设置">
-        <label class="field">泳道分类
-          <select id="lane-attr" disabled><option value="">原始布局</option></select>
+        <label class="field">泳道
+          <select id="lane-attr" aria-label="泳道分类" disabled><option value="">原始布局</option></select>
         </label>
-        <button id="lane-reset" class="btn" type="button" disabled>恢复原布局</button>
+        <button id="lane-reset" class="btn btn-icon" type="button" title="恢复原布局" aria-label="恢复原布局" disabled>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a5 5 0 1 1 1.4 3.5"/><path d="M3 3.5V7h3.5"/></svg>
+        </button>
       </div>
       <div class="toolbar-actions" role="group" aria-label="视图和导出">
-        <button id="theme-btn" class="btn" type="button" aria-pressed="false" title="切换到深色模式">深色模式</button>
-        <button id="fit-btn" class="btn" type="button" disabled>适应窗口</button>
-        <button id="export-svg-btn" class="btn" type="button" disabled title="下载完整矢量流程图，适合长流程图和放大查看">导出 SVG</button>
-        <button id="export-png-btn" class="btn" type="button" disabled title="下载完整流程图的高清 PNG 图片">导出 PNG</button>
-        <button id="print-btn" class="btn" type="button" disabled title="打印完整流程图，或另存为 PDF">打印 / PDF</button>
+        <button id="theme-btn" class="btn btn-icon" type="button" aria-pressed="false" title="切换到深色模式" aria-label="切换到深色模式">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/></svg>
+        </button>
+        <button id="fit-btn" class="btn btn-icon" type="button" title="适应窗口" aria-label="适应窗口" disabled>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+        </button>
+        <button id="export-svg-btn" class="btn btn-icon-tag" type="button" disabled title="导出 SVG（高清矢量流程图，适合长流程图和放大查看）" aria-label="导出 SVG">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 13h11"/></svg><span>SVG</span>
+        </button>
+        <button id="export-png-btn" class="btn btn-icon-tag" type="button" disabled title="导出 PNG（完整流程图高清图片）" aria-label="导出 PNG">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5l3-3 2.2 2 2-2.2L13 11.5"/></svg><span>PNG</span>
+        </button>
+        <button id="print-btn" class="btn btn-icon" type="button" disabled title="打印完整流程图，或另存为 PDF" aria-label="打印 / PDF">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6V2.5h8V6M4 11H2.5V6.5h11V11H12"/><rect x="4" y="9" width="8" height="4.5" rx=".5"/></svg>
+        </button>
       </div>
     </div>
     <div id="chips" class="chips" aria-label="属性取值"></div>

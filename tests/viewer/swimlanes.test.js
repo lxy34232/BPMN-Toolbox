@@ -64,3 +64,29 @@ test("handles repeated points, originally diagonal paths, and missing geometry",
   assert.deepEqual(routeConnection([], 0, 0), []);
   assert.deepEqual(routeConnection(null, 0, 0), []);
 });
+
+test("separates parallel corridors when usedSegments is supplied", () => {
+  const first = routeConnection(
+    [{ x: 50, y: 60 }, { x: 50, y: 200 }], 0, 200,
+    source, { x: 200, y: 200, width: 100, height: 60 }, [], []
+  );
+  const used = [];
+  for (let i = 1; i < first.length; i++) used.push({ a: first[i - 1], b: first[i] });
+
+  const second = routeConnection(
+    [{ x: 50, y: 60 }, { x: 50, y: 200 }], 0, 200,
+    source, { x: 200, y: 200, width: 100, height: 60 }, [], used
+  );
+  assertOrthogonal(second);
+  const hFirst = first.find((p, i) => i > 0 && p.y === first[i - 1].y && p.x !== first[i - 1].x);
+  const hSecond = second.find((p, i) => i > 0 && p.y === second[i - 1].y && p.x !== second[i - 1].x);
+  assert.ok(hFirst && hSecond && Math.abs(hFirst.y - hSecond.y) >= 10, `expected separated horizontal tracks: ${hFirst?.y} vs ${hSecond?.y}`);
+});
+
+test("keeps tight vertical gaps straight without sideways detour", () => {
+  const tightTarget = { x: 0, y: 96, width: 100, height: 60 };
+  const result = routeConnection([{ x: 50, y: 60 }, { x: 50, y: 96 }], 0, 0, source, tightTarget);
+  assertOrthogonal(result);
+  assert.equal(result.length, 2);
+  assert.deepEqual(result, [{ x: 50, y: 60 }, { x: 50, y: 96 }]);
+});

@@ -52,10 +52,33 @@
     return a.x > left && a.x < right && Math.max(a.y, b.y) > top && Math.min(a.y, b.y) < bottom;
   }
 
-  // 固定原来的出入点与出入方向，在少量横/纵通道中挑选绕行较少的正交路径。
-  function routeConnection(points, sourceDx, targetDx, source, target, obstacles) {
+  function segmentOverlap(a, b, seg) {
+    var h1 = a.y === b.y, h2 = seg.a.y === seg.b.y;
+    if (h1 !== h2) return 0;
+    if (h1) {
+      if (Math.abs(a.y - seg.a.y) > 4) return 0;
+      return Math.max(0, Math.min(Math.max(a.x, b.x), Math.max(seg.a.x, seg.b.x)) -
+        Math.max(Math.min(a.x, b.x), Math.min(seg.a.x, seg.b.x)));
+    }
+    if (Math.abs(a.x - seg.a.x) > 4) return 0;
+    return Math.max(0, Math.min(Math.max(a.y, b.y), Math.max(seg.a.y, seg.b.y)) -
+      Math.max(Math.min(a.y, b.y), Math.min(seg.a.y, seg.b.y)));
+  }
+
+  function segmentsCross(a, b, seg) {
+    var h1 = a.y === b.y, h2 = seg.a.y === seg.b.y;
+    if (h1 === h2) return false;
+    var H1 = h1 ? a : seg.a, H2 = h1 ? b : seg.b;
+    var V1 = h1 ? seg.a : a, V2 = h1 ? seg.b : b;
+    return Math.min(H1.x, H2.x) < V1.x && V1.x < Math.max(H1.x, H2.x) &&
+      Math.min(V1.y, V2.y) < H1.y && H1.y < Math.max(V1.y, V2.y);
+  }
+
+  // 固定原来的出入点与出入方向，在少量横/纵通道中挑选绕行更少、避免与已布线段重叠的正交路径。
+  function routeConnection(points, sourceDx, targetDx, source, target, obstacles, usedSegments) {
     if (!points || points.length < 2) return points ? copyPoints(points) : [];
     obstacles = obstacles || [];
+    usedSegments = usedSegments || [];
     var first = points[0], last = points[points.length - 1];
     var start = { x: first.x + sourceDx, y: first.y };
     var end = { x: last.x + targetDx, y: last.y };
@@ -63,13 +86,29 @@
     var previous = points.slice().reverse().find(function (p) { return p.x !== last.x || p.y !== last.y; }) || first;
     var out = direction(first, next, { x: 0, y: 1 });
     var into = direction(last, previous, { x: 0, y: -1 });
-    var a = { x: start.x + out.x * 24, y: start.y + out.y * 24 };
-    var b = { x: end.x + into.x * 24, y: end.y + into.y * 24 };
+    var stubOut = 24, stubIn = 24;
+    if (out.y && into.y === -out.y && (end.y - start.y) * out.y > 0 && Math.abs(end.y - start.y) < 48) {
+      stubOut = stubIn = Math.max(8, Math.floor(Math.abs(end.y - start.y) / 2));
+    } else if (out.x && into.x === -out.x && (end.x - start.x) * out.x > 0 && Math.abs(end.x - start.x) < 48) {
+      stubOut = stubIn = Math.max(8, Math.floor(Math.abs(end.x - start.x) / 2));
+    }
+    var a = { x: start.x + out.x * stubOut, y: start.y + out.y * stubOut };
+    var b = { x: end.x + into.x * stubIn, y: end.y + into.y * stubIn };
     var boxes = [source, target].filter(Boolean);
     var xs = [(a.x + b.x) / 2, a.x, b.x], ys = [(a.y + b.y) / 2, a.y, b.y];
+    if (usedSegments.length) {
+      [-28, -14, 14, 28].forEach(function (d) {
+        xs.push((a.x + b.x) / 2 + d, a.x + d, b.x + d);
+        ys.push((a.y + b.y) / 2 + d, a.y + d, b.y + d);
+      });
+    }
     boxes.forEach(function (box) {
       xs.push(box.x - 32, box.x + box.width + 32);
       ys.push(box.y - 32, box.y + box.height + 32);
+      if (usedSegments.length) {
+        xs.push(box.x - 46, box.x + box.width + 46);
+        ys.push(box.y - 46, box.y + box.height + 46);
+      }
     });
     // 只补充与直连走廊相近的障碍边界，避免大图产生过多候选路径。
     obstacles.filter(function (box) {
@@ -78,6 +117,10 @@
     }).slice(0, 6).forEach(function (box) {
       xs.push(box.x - 16, box.x + box.width + 16);
       ys.push(box.y - 16, box.y + box.height + 16);
+      if (usedSegments.length) {
+        xs.push(box.x - 30, box.x + box.width + 30);
+        ys.push(box.y - 30, box.y + box.height + 30);
+      }
     });
     var candidates = [
       [a, { x: b.x, y: a.y }, b],
@@ -100,6 +143,13 @@
         if (i > 1) {
           var before = path[i - 2];
           if ((p.x - before.x) * (q.x - p.x) + (p.y - before.y) * (q.y - p.y) < 0) score += 1000000;
+        }
+        if (usedSegments.length) {
+          usedSegments.forEach(function (seg) {
+            var ov = segmentOverlap(p, q, seg);
+            if (ov > 2) score += 25000 + ov * 20;
+            else if (segmentsCross(p, q, seg)) score += 600;
+          });
         }
       }
       if (score < bestScore) { best = path; bestScore = score; }
@@ -208,7 +258,11 @@
         left = Math.min(left, element.x); right = Math.max(right, element.x + element.width);
         top = Math.min(top, element.y); bottom = Math.max(bottom, element.y + element.height);
       });
-      group.left = left; group.top = top; group.bottom = bottom; group.width = right - left;
+      var axis = group.owner.x + group.owner.width / 2;
+      group.left = left; group.right = right; group.top = top; group.bottom = bottom; group.width = right - left;
+      group.axis = axis;
+      group.leftExtent = axis - left;
+      group.rightExtent = right - axis;
     }
 
     function labelRatio(label, points) {
@@ -235,13 +289,31 @@
         return !element.hidden && !element.waypoints && !element.labelTarget && !isFrame(element) &&
           !(element.children || []).some(function (child) { return !child.labelTarget && !child.waypoints; });
       });
+      var edges = elements.filter(function (element) { return element.waypoints; });
+      // 先布短距离直连与同泳道正向连线，再布跨泳道长线与回流线，便于平行通道自动错开。
+      edges.sort(function (e1, e2) {
+        function rank(edge) {
+          var s = edge.source, t = edge.target;
+          if (!s || !t) return 100000;
+          var dy = (t.y + t.height / 2) - (s.y + s.height / 2);
+          var dx = Math.abs((t.x + t.width / 2) - (s.x + s.width / 2));
+          return (dy < 0 ? 50000 : 0) + dx + Math.abs(dy);
+        }
+        return rank(e1) - rank(e2);
+      });
+      var usedSegments = [];
       var labels = [];
-      elements.filter(function (element) { return element.waypoints; }).forEach(function (edge) {
+      edges.forEach(function (edge) {
         var saved = originals.get(edge.id), points = saved.waypoints;
         var sourceDx = edge.source ? offsets.get(edge.source.id) || 0 : 0;
         var targetDx = edge.target ? offsets.get(edge.target.id) || 0 : 0;
         edge.waypoints = routeConnection(points, sourceDx, targetDx, edge.source, edge.target,
-          shapes.filter(function (shape) { return shape !== edge.source && shape !== edge.target; }));
+          shapes.filter(function (shape) { return shape !== edge.source && shape !== edge.target; }),
+          usedSegments);
+        for (var i = 1; i < edge.waypoints.length; i++) {
+          var pa = edge.waypoints[i - 1], pb = edge.waypoints[i];
+          if (pa.x !== pb.x || pa.y !== pb.y) usedSegments.push({ a: pa, b: pb });
+        }
         (edge.labels || []).forEach(function (label) {
           var origin = originals.get(label.id);
           if (origin && edge.waypoints.length > 1) {
@@ -435,20 +507,30 @@
       var x = 0, offsets = new Map();
       lanes.forEach(function (lane) {
         var columns = [];
-        lane.groups.sort(function (a, b) { return a.top - b.top || a.left - b.left; });
+        lane.groups.sort(function (a, b) {
+          if (Math.abs(a.top - b.top) < 36) return a.left - b.left || a.top - b.top;
+          return a.top - b.top || a.left - b.left;
+        });
         lane.groups.forEach(function (group) {
           var column = columns.find(function (item) { return item.bottom + 16 <= group.top; });
-          if (!column) { column = { width: 0, bottom: -Infinity }; columns.push(column); }
-          column.width = Math.max(column.width, group.width);
+          if (!column) { column = { leftExtent: 0, rightExtent: 0, bottom: -Infinity }; columns.push(column); }
+          column.leftExtent = Math.max(column.leftExtent, group.leftExtent);
+          column.rightExtent = Math.max(column.rightExtent, group.rightExtent);
           column.bottom = group.bottom;
           group.column = column;
         });
         var offset = 24;
-        columns.forEach(function (column) { column.x = offset; offset += column.width + 24; });
-        lane.width = Math.max(240, offset);
+        var colGap = columns.length > 1 ? 40 : 24;
+        columns.forEach(function (column, idx) {
+          column.axisX = offset + column.leftExtent;
+          offset += column.leftExtent + column.rightExtent + (idx < columns.length - 1 ? colGap : 24);
+        });
+        var contentW = offset;
+        lane.width = Math.max(240, contentW);
+        var extraPad = (lane.width - contentW) / 2;
         lane.x = x;
         lane.groups.forEach(function (group) {
-          var dx = x + group.column.x + (group.column.width - group.width) / 2 - group.left;
+          var dx = x + group.column.axisX + extraPad - group.axis;
           group.members.forEach(function (element) {
             element.x = originals.get(element.id).x + dx;
             offsets.set(element.id, dx);

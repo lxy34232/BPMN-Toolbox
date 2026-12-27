@@ -22,7 +22,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var ui = {
     fileInput: $("file-input"), fileName: $("file-name"), attrSelect: $("attr-select"),
-    chips: $("chips"), clearBtn: $("clear-btn"), fitBtn: $("fit-btn"), stage: $("stage"),
+    chips: $("chips"), chipsToggle: $("chips-toggle"), clearBtn: $("clear-btn"), fitBtn: $("fit-btn"), stage: $("stage"),
     message: $("message"), card: $("card"), dropHint: $("drop-hint"),
     printBtn: $("print-btn"), printDialog: $("print-dialog"), printClose: $("print-close"),
     printPaper: $("print-paper"), printOrientation: $("print-orientation"),
@@ -33,10 +33,15 @@
     laneAttr: $("lane-attr"), laneReset: $("lane-reset"), laneHeader: $("lane-header"), themeBtn: $("theme-btn")
   };
 
+  var THEME_ICONS = {
+    light: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/></svg>',
+    dark: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>'
+  };
+
   function setTheme(theme) {
     var dark = theme === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    ui.themeBtn.textContent = dark ? "浅色模式" : "深色模式";
+    ui.themeBtn.innerHTML = dark ? THEME_ICONS.dark : THEME_ICONS.light;
     ui.themeBtn.title = dark ? "切换到浅色模式" : "切换到深色模式";
     ui.themeBtn.setAttribute("aria-label", ui.themeBtn.title);
     ui.themeBtn.setAttribute("aria-pressed", String(dark));
@@ -62,7 +67,7 @@
   var activeLaneAttr = "";
   var activeLanes = [];
 
-  var state = { nodes: [], byId: {}, attr: null, entries: [], selected: [], loaded: false };
+  var state = { allNodes: [], nodes: [], byId: {}, attr: null, entries: [], selected: [], loaded: false };
   var loadSeq = 0;   // 每次打开文件递增；较早的、尚未完成的加载结果一律丢弃
   var importQueue = Promise.resolve();
   var printSeq = 0;
@@ -89,9 +94,21 @@
     ui.message.hidden = false;
   }
 
+  function setChipsOpen(open) {
+    document.body.classList.toggle("chips-collapsed", !open);
+    if (ui.chipsToggle) {
+      ui.chipsToggle.setAttribute("aria-expanded", String(!!open));
+      ui.chipsToggle.textContent = open ? "标签 ▴" : "标签 ▾";
+    }
+    canvas.resized();
+    scheduleScrollbars();
+  }
+  document.body.classList.add("chips-collapsed");
+
   function setControlsEnabled(on) {
     ui.attrSelect.disabled = !on;
     ui.clearBtn.disabled = !on;
+    if (ui.chipsToggle) ui.chipsToggle.disabled = !on;
     ui.fitBtn.disabled = !on;
     ui.printBtn.disabled = !on;
     ui.exportSvgBtn.disabled = !on || exporting;
@@ -115,6 +132,7 @@
     ++exportSeq;
     exporting = false;
     ui.exportStatus.hidden = true;
+    state.allNodes = [];
     state.nodes = [];
     state.byId = {};
     state.attr = null;
@@ -160,15 +178,23 @@
     return importQueue;
   }
 
-  function onImported(token, doc) {
-    if (token !== loadSeq) return;
-    resetView();
-    ui.message.hidden = true;
-    canvas.zoom("fit-viewport", "auto");
-    state.nodes = P.extractNodes(doc).filter(function (n) { return registry.get(n.id); });
-    state.nodes.forEach(function (n) { state.byId[n.id] = n; });
-    state.loaded = true;
+  function activePlaneNodes() {
+    var root = canvas.getRootElement();
+    if (!root) return state.allNodes.slice();
+    var scoped = state.allNodes.filter(function (n) {
+      var el = registry.get(n.id);
+      return el && el !== root && canvas.findRoot(el) === root;
+    });
+    return scoped.length ? scoped : state.allNodes.slice();
+  }
+
+  function syncPlaneState(preserveSelection) {
+    var prevAttr = preserveSelection ? state.attr : null;
+    var prevLane = preserveSelection ? ui.laneAttr.value : "";
+    state.nodes = activePlaneNodes();
     var attrs = P.listAttributes(state.nodes);
+    ui.attrSelect.innerHTML = "";
+    ui.laneAttr.innerHTML = '<option value="">原始布局</option>';
     attrs.forEach(function (a) {
       var opt = document.createElement("option");
       opt.value = a;
@@ -179,8 +205,31 @@
       laneOpt.textContent = a;
       ui.laneAttr.appendChild(laneOpt);
     });
-    setAttr(attrs.indexOf(P.SOURCE_ATTR) >= 0 ? P.SOURCE_ATTR : P.TYPE_ATTR);
-    setControlsEnabled(true);
+    var nextAttr = (prevAttr && attrs.indexOf(prevAttr) >= 0)
+      ? prevAttr
+      : (attrs.indexOf(P.SOURCE_ATTR) >= 0 ? P.SOURCE_ATTR : P.TYPE_ATTR);
+    setAttr(nextAttr);
+    if (prevLane && attrs.indexOf(prevLane) >= 0) {
+      ui.laneAttr.value = prevLane;
+    } else {
+      ui.laneAttr.value = "";
+      activeLaneAttr = "";
+      activeLanes = [];
+      ui.stage.classList.remove("has-lanes");
+    }
+    setControlsEnabled(state.loaded);
+  }
+
+  function onImported(token, doc) {
+    if (token !== loadSeq) return;
+    resetView();
+    ui.message.hidden = true;
+    canvas.zoom("fit-viewport", "auto");
+    state.allNodes = P.extractNodes(doc).filter(function (n) { return registry.get(n.id); });
+    state.allNodes.forEach(function (n) { state.byId[n.id] = n; });
+    state.loaded = true;
+    syncPlaneState(false);
+    setChipsOpen(false);
     scheduleScrollbars();
   }
 
@@ -278,18 +327,29 @@
     applyLaneView();
   });
   viewer.on("root.set", function () {
-    if (!state.loaded || !ui.laneAttr.value) return;
+    if (!state.loaded) return;
     var token = loadSeq;
+    hideCard();
+    clearEdgeSelection();
     window.requestAnimationFrame(function () {
-      if (token !== loadSeq || !state.loaded || !ui.laneAttr.value) return;
-      // 进入/退出子流程后，按新画布的节点重新生成泳道。
-      activeLaneAttr = "";
-      applyLaneView();
+      if (token !== loadSeq || !state.loaded) return;
+      // 进入/退出折叠子流程平面后，按当前平面节点重算筛选标签与泳道。
+      var hadLane = ui.laneAttr.value;
+      syncPlaneState(true);
+      if (hadLane && ui.laneAttr.value) {
+        activeLaneAttr = "";
+        applyLaneView();
+      } else {
+        scrollRange = null;
+        canvas.resized();
+        scheduleScrollbars();
+      }
     });
   });
 
   function renderChips() {
     ui.chips.innerHTML = "";
+    if (ui.chipsToggle) ui.chipsToggle.classList.toggle("has-active", state.selected.length > 0);
     state.entries.forEach(function (entry) {
       var chip = document.createElement("button");
       chip.type = "button";
@@ -682,7 +742,15 @@
     if (ui.fileInput.files.length) readFile(ui.fileInput.files[0]);
     ui.fileInput.value = "";
   });
-  ui.attrSelect.addEventListener("change", function () { setAttr(ui.attrSelect.value); });
+  ui.attrSelect.addEventListener("change", function () {
+    setAttr(ui.attrSelect.value);
+    setChipsOpen(true);
+  });
+  if (ui.chipsToggle) {
+    ui.chipsToggle.addEventListener("click", function () {
+      setChipsOpen(document.body.classList.contains("chips-collapsed"));
+    });
+  }
   ui.clearBtn.addEventListener("click", function () {
     state.selected = [];
     renderChips();
@@ -843,4 +911,5 @@
   }
 
   window.b2gViewer.openText = openText;
+  window.b2gViewer.setChipsOpen = setChipsOpen;
 })();
